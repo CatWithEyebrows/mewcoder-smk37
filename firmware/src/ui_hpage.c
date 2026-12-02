@@ -443,6 +443,10 @@ static void hp_leds(void)
                 padled_set(p, 255, 255, 255);           /* (held: white) */
             else if (u < 3u)
                 hp_padmeter(p, HP_VRGB[u], HM_UP_V + u);
+#if SMK_MESH_BUILD
+            else if (hm_borrowed(nt))
+                padled_set(p, 60, 60, 60);              /* (§13n F: latched, its voice borrowed by a key: dim) */
+#endif
             else
                 padled_set(p, 16, 16, 16);
         }

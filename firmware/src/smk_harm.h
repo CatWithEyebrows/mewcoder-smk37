@@ -300,10 +300,67 @@ static uint32_t hm_vpick(uint32_t res)
             k = v;
     return k;
 }
+#if SMK_MESH_BUILD
+/* §13n F (the owner, 2026-12-02: the keys always win). A key always gets a voice: free, else one in its tail, else the
+ * oldest the sequence alone holds, else the oldest a pad holds, else the oldest another key holds. What it took is kept
+ * on the voice's return stack and comes back when the key lets go (the newest still held first); a sequence note
+ * finding no voice is dropped, not queued */
+#define HM_RS 4u
+static struct { uint8_t n[3][HM_RS], s[3][HM_RS], c[3]; } hrs;
+static uint32_t hm_vpick_key(uint32_t res)
+{
+    uint32_t v, k = 3u, pass;
+    for (v = 0; v < 3u; v++)
+        if (v != res && hm_free(v))
+            return v;
+    for (v = 0; v < 3u; v++)
+        if (v != res && hm.note[v] && !hv.hold[v] && !hv.sw[v] && (k == 3u || hv.rb[v] > hv.rb[k]))
+            k = v;
+    for (pass = 0; k == 3u && pass < 3u; pass++)       /* the sequence's, the pads', the keys' */
+        for (v = 0; v < 3u; v++) {
+            uint32_t h = hv.hold[v];
+            int ok = pass == 0u ? h == HM_SQ : pass == 1u ? (h & HM_SP) && !(h & HM_SK) : (h & HM_SK) != 0u;
+            if (v != res && !hv.sw[v] && ok && (k == 3u || hm.age[v] < hm.age[k]))
+                k = v;
+        }
+    return k;
+}
+static void hm_rs_push(uint32_t v, uint32_t note, uint32_t src)
+{
+    uint32_t j;
+    if (hrs.c[v] == HM_RS) {                            /* (full: the oldest goes) */
+        for (j = 0; j + 1u < HM_RS; j++)
+            hrs.n[v][j] = hrs.n[v][j + 1u], hrs.s[v][j] = hrs.s[v][j + 1u];
+        hrs.c[v]--;
+    }
+    hrs.n[v][hrs.c[v]] = (uint8_t)note, hrs.s[v][hrs.c[v]] = (uint8_t)src, hrs.c[v]++;
+}
+static void hm_rs_off(uint32_t note, uint32_t src)     /* a note let go: off every return stack too */
+{
+    uint32_t v, j;
+    for (v = 0; v < 3u; v++)
+        for (j = 0; j < hrs.c[v]; j++)
+            if (hrs.n[v][j] == note)
+                hrs.s[v][j] &= (uint8_t)~src;
+}
+static int hm_borrowed(uint32_t note)                  /* a pad's interval waiting on a return stack (its pad dims) */
+{
+    uint32_t v, j;
+    for (v = 0; v < 3u; v++)
+        for (j = 0; j < hrs.c[v]; j++)
+            if (hrs.n[v][j] == note && (hrs.s[v][j] & HM_SP))
+                return 1;
+    return 0;
+}
+#endif
 /* voice k to note: free, at once; sounding (held or in its tail), faded out first at its old interval, then the new
  * one faded in (§13n D) */
 static void hm_take(uint32_t k, uint32_t note, uint32_t src)
 {
+#if SMK_MESH_BUILD
+    if (hm.note[k] && hv.hold[k] && (src & HM_SK) && !hv.sw[k])
+        hm_rs_push(k, hm.note[k], hv.hold[k]);          /* (§13n F: what the key took, to come back) */
+#endif
     if (hm.note[k]) {
         if (hv.hold[k])
             hv.steals++;
@@ -335,10 +392,19 @@ static void hm_note_on(uint32_t note, uint32_t src)
             hv.ws[v] |= (uint8_t)src;
             return;
         }
+#if SMK_MESH_BUILD
+    k = (src & HM_SK) ? hm_vpick_key(hm_res()) : hm_vpick(hm_res());
+    if (k < 3u) {
+        hm_take(k, note, src);
+    } else if (src == HM_SQ) {                          /* (§13n F: the sequence drops, never queues) */
+        hv.drops++;
+    } else if (hv.wc < HM_WN) {
+#else
     k = hm_vpick(hm_res());
     if (k < 3u) {
         hm_take(k, note, src);
-    } else if (hv.wc < HM_WN) {                         /* no voice may be taken: it waits while held */
+    } else if (hv.wc < HM_WN) {
+#endif                         /* no voice may be taken: it waits while held */
         hv.wn[hv.wc] = (uint8_t)note, hv.ws[hv.wc] = (uint8_t)src, hv.wc++;
         hv.waits++;
     } else {
@@ -360,8 +426,24 @@ static void hm_note_off(uint32_t note, uint32_t src)
             hv.hold[v] &= (uint8_t)~src;
             if (!hv.hold[v])
                 hv.rb[v] = 0;                           /* released: its tail (§13n B) */
+#if SMK_MESH_BUILD
+            if (!hv.hold[v]) {                          /* (§13n F: what it took comes back, the newest still held) */
+                hm_rs_off(note, src);
+                while (hrs.c[v]) {
+                    uint32_t n = hrs.n[v][hrs.c[v] - 1u], s2 = hrs.s[v][hrs.c[v] - 1u];
+                    hrs.c[v]--;
+                    if (s2) {
+                        hm_take(v, n, s2);
+                        break;
+                    }
+                }
+            }
+#endif
         }
     }
+#if SMK_MESH_BUILD
+    hm_rs_off(note, src);
+#endif
     for (v = 0; v < hv.wc; v++)
         if (hv.wn[v] == note) {
             hv.ws[v] &= (uint8_t)~src;
@@ -379,6 +461,9 @@ static void hm_all_off(void)
     hm.note[0] = hm.note[1] = hm.note[2] = 0;
     memset(hv.hold, 0, sizeof hv.hold), memset(hv.pn, 0, sizeof hv.pn), memset(hv.sw, 0, sizeof hv.sw);
     hv.wc = 0;
+#if SMK_MESH_BUILD
+    hrs.c[0] = hrs.c[1] = hrs.c[2] = 0;
+#endif
 }
 
 /* the memory at a delay of d (Q16 storage samples) behind the newest slot, interpolated */
