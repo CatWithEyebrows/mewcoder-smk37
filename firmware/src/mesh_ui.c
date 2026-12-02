@@ -99,7 +99,7 @@ static uint8_t mesh_perf_up(void) { return mz.perf; }
 static uint32_t mesh_patch_base(void) { return mz.line ? MID_LINE : 0u; }
 static int mesh_shown(void)
 {
-    return (mz.scr != MZ_NONE || mz.perf) && !ui.menu && ui.layer == LY_PLAY && ly_lock == LY_PLAY && !fb_shown() && !pick_shown();
+    return (mz.scr != MZ_NONE || mz.perf) && !ui.menu && !rec_wait && !ft_on   /* (the REC screen, armed: its own) */ && ui.layer == LY_PLAY && ly_lock == LY_PLAY && !fb_shown() && !pick_shown();
 }
 static void mesh_go(uint32_t scr)
 {
@@ -471,6 +471,8 @@ static void mesh_buttons(uint32_t *pressed, uint32_t *home)
     uint32_t pb = 1u << panel.btn[B_EDIT], down = (fm1_in.buttons & pb) != 0u;
     uint32_t lr = 1u << SMK_BTN_LEFT | 1u << SMK_BTN_RIGHT;
     mz_units_sync();
+    smk_master_hold = ui.layer != LY_MIX;              /* K1: PERFORM on the pages; GLOBE held (the mix layer): MASTER
+                                                        * (mesh-ui-spec.md §2; main.c reads it, shows MASTER n%) */
     /* PARA: tapped the MS pages (on them: CARRIER <-> LINE); held MS PERFORM; held + PATCH locks it */
     if ((*pressed & pb) && !ui.menu) {
         mz.para_dn = 1, mz.para_used = 0, mz.para_t0 = fm1_ms;

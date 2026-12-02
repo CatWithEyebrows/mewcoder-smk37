@@ -143,7 +143,7 @@ static void mprj_capture(void)
     mprj.sum = mst_sum(&mprj, sizeof mprj);
 }
 static int mprj_ok(void) { return mprj.magic == MESH_PRJ_MAGIC && mprj.size == sizeof mprj && mprj.sum == mst_sum(&mprj, sizeof mprj); }
-static void mprj_apply(void)                           /* mprj into the working project (IRQ off around the tracks) */
+static void mprj_apply(int boot)                       /* mprj into the working project (a load: as SLOOP's, project_apply) */
 {
     project_t *p = &autosave_buf;
     uint32_t i, f;
@@ -152,9 +152,13 @@ static void mprj_apply(void)                           /* mprj into the working 
     p->sel = mprj.sel;
     p->t[0] = mprj.t[0], p->t[VOC_TRK] = mprj.t[1];
     p->sum = proj_sum(p);
-    f = irq_save();
-    proj_apply(p, 1);
-    irq_restore(f);
+    if (boot) {                                        /* (at power-on: nothing plays yet, as autosave_resume) */
+        f = irq_save();
+        proj_apply(p, 1);
+        irq_restore(f);
+    } else {
+        project_apply(p);                              /* (the transport stops, what sounds is released) */
+    }
     song.sel = (uint8_t)(p->sel < NTRK ? p->sel : VOC_TRK);
     for (i = 0; i < MESH_NV; i++)
         if (mesh_id(i))
@@ -198,7 +202,7 @@ static void mesh_proj_load(uint32_t k)
         ui_say("EMPTY PROJECT ", b);
         return;
     }
-    mprj_apply();
+    mprj_apply(0);
     ui_say("LOADED PROJECT ", b);
 }
 static void mesh_proj_new(void)                        /* NEW: Mesh's defaults, the templates in both patches */
@@ -272,7 +276,7 @@ static void mesh_store_boot(void)                      /* after persist_boot (SL
         if (mprj_read(OBJ_MPROJ0 + k))
             mprj_used |= (uint8_t)(1u << k);
     if (mprj_read(OBJ_MWORK)) {
-        mprj_apply();
+        mprj_apply(1);
         mwork_hash = mprj.sum;
     }
     for (k = 0; k < NPART; k++)
