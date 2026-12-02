@@ -20,6 +20,11 @@ static uint32_t vage;                                   /* voice ages: one clock
 #elif BOARD_SMK37
 #include "smk_harm_off.h"     /* SMK-37, Mewcoder: the harmoniser left out, POLY CAP kept */
 #endif
+#if SMK_MESH_BUILD   /* Mewcoder Mesh: track 3 plays the MS voice, the LINE filters an input (ms_voice.c, after mesh_ui.c) */
+static void ms_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vmod_t *m);
+static void ms_line(uint32_t k, int32_t *out, uint32_t n);
+static void ms_block(void);
+#endif
 /* the external carrier (IN L / IN R = CARRIER, vocoder-ui-spec.md §7j): the channel in place of the saws, gated by
  * track 3's notes as the built-in carrier is (any held: open in ~1.5 ms; all let go: GATE DELAY, then closed in ~12 ms:
  * the synth comes back through the DAW late). Its notes go out as MIDI on track 3's channel (seq.c, GLO > MIDI) */
@@ -69,6 +74,9 @@ static void __attribute__((noinline)) voc_tin_block(uint32_t k, int32_t *out, ui
         out[i] = (int32_t)(((int64_t)VOC_VS(x[i]) * g) >> 15);
     }
     voc_tin_g[k & 1u] = g;
+#if SMK_MESH_BUILD
+    ms_line(k, out, n);                                 /* (the LINE: through its filters, PATH FILTER / MIX) */
+#endif
 #if SMK_CEM
     ring_input(k & 1u, out, n);
 #endif
@@ -148,8 +156,13 @@ static const char *voc_trk_name(const track_t *t)      /* the name the UI shows 
 #endif
     return VOC_TRK_AUDIO(t) ? (voc_mode % VM_N == VM_SAW ? "VOCODER" : "AUDIO") : 0;
 }
+#if SMK_MESH_BUILD
+#define VOC_OWNENV (e->ownenv && !vsaw && !vms)   /* (the carrier, the MS voice: the track's ADSR, whatever the engine) */
+#define VOC_NOSAW && !vsaw && !vms
+#else
 #define VOC_OWNENV (e->ownenv && !vsaw)          /* (the carrier: the track's ADSR, whatever the engine) */
 #define VOC_NOSAW && !vsaw
+#endif
 /* the audio track plays POLY without GLIDE, whatever the stored VOICE / GLIDE (an engine preset's: SUPERSAW's
  * UNISON put one note on all 8 voices of the shared budget, monophonic, gliding, the first stolen; 2026-10-30) */
 #define TRK_VMODE(t) (VOC_TRK_AUDIO(t) ? (uint32_t)V_POLY : (uint32_t)(t)->p[P_VOICE])
@@ -1069,9 +1082,16 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
     int16_t pe_new[8];
 #if SMK_UAC_IN_PROBE
     uint32_t vst = 0u, vsaw, vext;
+#if SMK_MESH_BUILD
+    uint32_t vms = t == &trk[VOC_TRK];                  /* (Mesh: track 3 is the MS voice, VOC on or off) */
+#endif
     if (t == &trk[VOC_TRK]) {                           /* the audio track: its state */
         uint32_t was = voc_cur;
         vst = voc_state();
+#if SMK_MESH_BUILD
+        if (vst == 1u + VM_OFF)                         /* (VOC off: the MS voice dry, not the computer's audio) */
+            vst = was = 0u;
+#endif
         if (vst != was || vst == 1u + VM_OFF)           /* a change (faded out by now), and AUDIO: no voices (the
                                                          * engine's and the carrier's apart; none held in the budget) */
             for (i = 0; i < NVOICE; i++) {
@@ -1126,6 +1146,10 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
                                                                          * gliding (a quarter of the way a block) */
     if (e->block VOC_NOSAW)                             /* the engine's per-part work (DRAWBAR: bars, rotor) */
         e->block(t);
+#if SMK_MESH_BUILD
+    if (vms)
+        ms_block();                                     /* (the MS voice's MG: once a block) */
+#endif
     for (i = 0; i < NVOICE; i++) {
         voice_t *v = &t->v[i];
         vmod_t m;
@@ -1212,6 +1236,15 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
             m.cutoff += (m.envq15 * 24) >> 7;
         m.shape = (64 << 8) + ((lfo * p[P_LD_SHP]) >> 7) + ((m.envq15 * p[P_ED_SHP]) >> 7);
 #if SMK_UAC_IN_PROBE
+#if SMK_MESH_BUILD
+        if (vms && !vext)
+        {
+            TIM_VOC_T(te);
+            ms_render(t, v, out, n, &m);                /* the MS voice (ms_voice.c; timed as track 3's engine) */
+            TIM_ADD(TS_E1 + (uint32_t)(t - trk) % NPART, TIM_NOW() - te);
+        }
+        else
+#endif
         if (vsaw) {
             if (vext)
                 voc_xheld |= v->gate;                   /* (the external carrier: the notes only gate it) */

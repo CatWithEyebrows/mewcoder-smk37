@@ -130,6 +130,7 @@ static uint8_t vis_pg;                   /* which page is up there: 0 the vocode
 #endif
 #if SMK_MESH_BUILD
 #include "mesh_ui.c"           /* Mewcoder Mesh: the shell (mesh-ui-spec.md) */
+#include "ms_voice.c"          /* Mewcoder Mesh: the MS voice and the LINE (hq-insert-build.md §4b) */
 #endif
 #endif
 #ifndef FELUCCA_FLASH

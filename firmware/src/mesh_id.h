@@ -3,14 +3,14 @@
  * byte, append-only: projects, the CC map, the motion and the editor keep them). The pages, the fader banks, PERFORM's
  * knobs and the lanes' quick controls set values through mesh_turn / mesh_set only.
  * Where a value lives (MK_*):
- *   MK_OWN  mesh_v[id]: Mesh's own (the MS voice's panel until build 4 plays it, the modes, the sweeps ...)
+ *   MK_OWN  mesh_v[id]: Mesh's own (the MS voice's panel, ms_voice.c reads it; the modes, the sweeps ...)
  *   MK_TP   trk[a].p[b]
  *   MK_G    song.g[b]
  *   MK_U8   a uint8_t of the vocoder / harmoniser / punch (p), 0 .. max; drawn as its menu row (mi = the MI_ item)
  *   MK_I16  an int16_t (p), min .. max
  *   MK_I8   an int8_t (p), min .. max
- * The MS voice (build 4) is not here yet: its values are kept (MK_OWN) and drawn dim, except the carrier's filter,
- * which today is the vocoder's saw carrier (CARRIER > CUTOFF / RESO), and the carrier track's level, pan and sends.
+ * The MS voice plays (ms_voice.c): the CARRIER's LP CUT / PEAK are the menu's CARRIER > CUTOFF / RESO, its ENVELOPES'
+ * ATTACK .. RELEASE (EG 2) track 3's ADSR, LEVEL .. REV SEND track 3's; what is not built yet is drawn dim (mesh_live).
  * Included by mesh_ui.c (after ui_menu.c, ui_vpage.c, ui_hpage.c). */
 #pragma once
 #if !SMK_MESH_BUILD
@@ -117,8 +117,8 @@ static const mesh_id_t MESH_MS[MID_MS_N] = {
     OWN("LP MG", F_PCT, 0, 127, 0, 0), OWN("LP EG2", F_PCT, 0, 127, 0, 0),
     OWN("EG1 DLY", F_PCT, 0, 127, 0, 0), OWN("EG1 ATK", F_PCT, 0, 127, 0, 0), OWN("EG1 REL", F_PCT, 0, 127, 40, 0),
     OWN("EG2 HOLD", F_PCT, 0, 127, 0, 0),
-    OWN("ATTACK", F_PCT, 0, 127, 0, 0), OWN("DECAY", F_PCT, 0, 127, 60, 0), OWN("SUSTAIN", F_PCT, 0, 127, 127, 0),
-    OWN("RELEASE", F_PCT, 0, 127, 20, 0),
+    TPID("ATTACK", F_TIME, 0, 127, 0, VOC_TRK, P_ATK), TPID("DECAY", F_TIME, 0, 127, 60, VOC_TRK, P_DEC),
+    TPID("SUSTAIN", F_PCT, 0, 127, 127, VOC_TRK, P_SUS), TPID("RELEASE", F_TIME, 0, 127, 20, VOC_TRK, P_REL),
     OWN("MG WAVE", F_ENUM, 0, 3, 0, NM_MGW), OWN("MG FREQ", F_PCT, 0, 127, 50, 0),
     OWN("S/H SRC", F_ENUM, 0, 2, 0, NM_SHS), OWN("S/H CLK", F_ENUM, 0, 2, 0, NM_SHC),
     OWN("PORTA", F_PCT, 0, 127, 0, 0), OWN("VEL>VCA", F_PCT, 0, 127, 64, 0), OWN("VEL>LPF", F_PCT, 0, 127, 0, 0),
@@ -244,14 +244,25 @@ static void mesh_text(uint32_t id, char *val, uint32_t n)
     if (unit && *unit && str_len(val) + str_len(unit) < n)
         str_cpy(val + str_len(val), unit, n - str_len(val));
 }
-/* the voice's values that sound today (the rest wait for build 4's MS voice: drawn dim) */
+/* the MS IDs that play (ms_voice.c), a bit an ID: the CARRIER's, the LINE's; the rest are drawn dim */
+#define MSB(x) (1ull << (x))
+static const uint64_t MS_LIVE_C = MSB(MID_TYPE) | MSB(MID_UNISON) | MSB(MID_COPIES) | MSB(MID_DETUNE) | MSB(MID_V1LVL) |
+    MSB(MID_V2LVL) | MSB(MID_NOISE) | MSB(MID_V1SCALE) | MSB(MID_V1WAVE) | MSB(MID_V1PW) | MSB(MID_V1FM) |
+    MSB(MID_V2SCALE) | MSB(MID_V2WAVE) | MSB(MID_V2PITCH) | MSB(MID_V2FM) | MSB(MID_HPCUT) | MSB(MID_HPPEAK) |
+    MSB(MID_HPMG) | MSB(MID_HPEG) | MSB(MID_LPCUT) | MSB(MID_LPPEAK) | MSB(MID_LPMG) | MSB(MID_LPEG) | MSB(MID_E1DLY) |
+    MSB(MID_E1ATK) | MSB(MID_E1REL) | MSB(MID_E2ATK) | MSB(MID_E2DEC) | MSB(MID_E2SUS) | MSB(MID_E2REL) |
+    MSB(MID_MGWAVE) | MSB(MID_MGFREQ) | MSB(MID_VELVCA) | MSB(MID_VELLPF) | MSB(MID_LEVEL) | MSB(MID_PAN) |
+    MSB(MID_FXSEND) | MSB(MID_REVSEND) | MSB(MID_SWEEP);
+static const uint64_t MS_LIVE_L = MSB(MID_TYPE) | MSB(MID_HPCUT) | MSB(MID_HPPEAK) | MSB(MID_HPMG) | MSB(MID_LPCUT) |
+    MSB(MID_LPPEAK) | MSB(MID_LPMG) | MSB(MID_MGWAVE) | MSB(MID_MGFREQ) | MSB(MID_LEVEL) | MSB(MID_PATH) |
+    MSB(MID_EXTLVL) | MSB(MID_SWEEP);
 static int mesh_live(uint32_t id)
 {
     const mesh_id_t *m = mesh_id(id);
     if (!m)
         return 0;
     if (id < MID_LINE + MID_MS_N)
-        return !mesh_line(id) && m->kind != MK_OWN;
+        return (int)((mesh_line(id) ? MS_LIVE_L : MS_LIVE_C) >> (id & 0x3Fu) & 1u);
     return m->kind != MK_OWN || id == MID_VOCON || id == MID_HARMON || id == MID_LOOPLEN || id == MID_BRGRID ||
            0;
 }

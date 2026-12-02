@@ -55,10 +55,10 @@ static uint32_t mst_sum(const void *p, uint32_t n) { return proj_hash(p, n - 4u)
 /* the templates (§8: starting points, no factory library): the defaults with these set */
 typedef struct { const char *name; uint8_t n; uint8_t id[6]; int8_t v[6]; } mesh_tpl_t;
 static const mesh_tpl_t MESH_TPL[] = {
-    {"INIT MS-20", 0, {0}, {0}},
-    {"INIT MS-10", 1, {MID_TYPE}, {1}},
-    {"VSM201 SAW", 5, {MID_V1WAVE, MID_V1SCALE, MID_LPCUT, MID_LPPEAK, MID_E2SUS}, {1, 2, 127, 0, 127}},
-    {"LINE FILTR", 3, {MID_PATH, MID_VCAMODE, MID_EXTLVL}, {1, 2, 100}},
+    {"INIT MS-20", 6, {MID_V2LVL, MID_HPCUT, MID_LPCUT, MID_LPPEAK, MID_LPEG, MID_E2SUS}, {90, 10, 70, 50, 50, 100}},
+    {"INIT MS-10", 5, {MID_TYPE, MID_LPCUT, MID_LPPEAK, MID_LPEG, MID_E2SUS}, {1, 60, 70, 60, 90}},
+    {"VSM201 SAW", 6, {MID_V1WAVE, MID_V1SCALE, MID_LPCUT, MID_LPPEAK, MID_E2SUS, MID_UNISON}, {1, 2, 127, 0, 127, 2}},
+    {"LINE FILTR", 5, {MID_PATH, MID_VCAMODE, MID_EXTLVL, MID_LPCUT, MID_LPPEAK}, {1, 2, 100, 80, 60}},
     {"LINE FOLLW", 3, {MID_PATH, MID_VCAMODE, MID_ESPTHR}, {3, 1, 40}},
 };
 #define MESH_NTPL (sizeof MESH_TPL / sizeof MESH_TPL[0])
@@ -258,6 +258,7 @@ static void mesh_store_save_now(void)                  /* BT held */
 /* ------------------------------------------------------------------ boot --- */
 static void mesh_store_boot(void)                      /* after persist_boot (SLOOP's settings read, never written) */
 {
+    ms_init();                                          /* (the MS voice's states: .pool, not cleared at boot) */
     uint32_t k;
     mesh_init();
     mesh_proj_new();
