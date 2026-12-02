@@ -6,6 +6,11 @@
 #else
 #define VP_SHOWN() 0
 #endif
+#if SMK_MESH_BUILD
+#define MESH_PADS() mesh_pads_taken()              /* Mewcoder Mesh: HOME's pads (mesh_ui.c) */
+#else
+#define MESH_PADS() 0
+#endif
 /* ----------------------------------------------------------- LEDs --- */
 /* The LED picture is built off-line and copied one byte per column: clearing
  * and relighting would let the 10 kHz scan catch the dark gap and flicker. */
@@ -339,13 +344,14 @@ UI_SMALL static void ui_leds(void)
                                                      * the HARMONY page whatever track is selected */
 #endif
     fm1_led[SMK_BTN_KNOB_BANK] = pick_pin || (int32_t)(fm1_ms - pick_k4_until) < 0;   /* KNOB BANK: picker pinned, PRESETS turning */
-    smk_pad_pick = (uint16_t)(pick_shown() || VP_SHOWN() ? 0xFFFFu : 0u);   /* (these pads: no notes) */
+    smk_pad_pick = (uint16_t)(pick_shown() || VP_SHOWN() || MESH_PADS() ? 0xFFFFu : 0u);   /* (these pads: no notes) */
     smk_pad_grid = (uint8_t)padgrid_on();          /* (steps and tiles: reading order) */
     if (ui.layer != LY_FX)
         pg2_on = 0, pg2_hold = 0;                  /* (page 2 closes with the punch page) */
     smk_pad_pfx = (uint8_t)(ui.layer == LY_FX && (tp_page_on() || pg2_on));   /* (the stem punch-in page, page 2: the
                                                     * pads their own) */
-    smk_pad_drums = (uint8_t)(!pad_steps && ui.layer == LY_PLAY && !smk_pad_grid && !VP_SHOWN());   /* the pads: DRUM KIT or STEPS */
+    smk_pad_drums = (uint8_t)(!pad_steps && ui.layer == LY_PLAY && !smk_pad_grid && !VP_SHOWN() && !SMK_MESH_BUILD);   /* the pads: DRUM KIT or STEPS
+                                                    * (Mesh: no drums; the pads play the keys) */
     smk_pad_steps = (uint8_t)(pad_steps && ui.layer == LY_PLAY && !smk_pad_grid && !VP_SHOWN());
     if (!is_drum(TSEL) && TSEL->p[P_AMODE])        /* ARP lit while the selected track's arpeggiator runs */
         fm1_led[panel.btn[B_ARP]] = 1;
@@ -358,6 +364,11 @@ UI_SMALL static void ui_leds(void)
         if (pick_shown())
             pick_leds();
         else
+#if SMK_MESH_BUILD
+        if (MESH_PADS())
+            mesh_leds();
+        else
+#endif
 #if SMK_VOC_LEAN
         if (vis_shown())
             vp_leds();
@@ -1057,6 +1068,40 @@ UI_SMALL static uint32_t btn_hold(uint32_t *t0, uint32_t label, uint32_t now, in
 /* a layer button tapped (pressed and let go, nothing touched): its pages, as before the layers */
 UI_SMALL static void layer_tap(uint32_t layer)
 {
+#if SMK_MESH_BUILD
+    switch (layer) {                                      /* Mewcoder Mesh (mesh-ui-spec.md §3, §5c) */
+    case LY_FX:                                           /* FX: its page (today's reverb and delay) */
+        mesh_go(MZ_FX);
+        return;
+    case LY_ERASE:                                        /* REC tapped: record (one touch); held: ERASE */
+        if (!ft_owns_press())
+            rec_toggle();
+        return;
+    case LY_ROLL:                                         /* NOTE REPEAT tapped: HARMONY's REPEAT while it runs */
+        if (hm_on) {
+            hm.rep = (uint8_t)!hm.rep;
+            ui_message(hm.rep ? "REPEAT ON" : "REPEAT OFF");
+        } else {
+            ui_message("SEQ FX: NEXT BUILD");
+        }
+        return;
+    case LY_STEP:                                         /* SEQ tapped: STEPS latched (a tap again: closed) */
+        ly_lock = LY_STEP;
+        ui.layer = LY_STEP;
+        if ((uint32_t)ui.step_page * 16u >= trk_len(TSEL))
+            ui.step_page = 0;
+        ui.force = 1;
+        return;
+    case LY_SCALE:
+        open_family(FAM_SCL);
+        return;
+    case LY_MIX:                                          /* GLOBE tapped: GLOBAL (the only tempo) */
+        open_family(FAM_GLO);
+        return;
+    default:
+        return;
+    }
+#endif
     switch (layer) {
     case LY_FX:
         open_family(FAM_FX);
@@ -1397,12 +1442,18 @@ UI_SMALL static void ui_input(void)
 {
     uint32_t pressed = fm1_input_edges(0), notes = fm1_input_note_edges(), now = fm1_ticks(), id, b, k;
 #if BOARD_SMK37
+#if !SMK_MESH_BUILD                                               /* (Mesh: no DAW mode, mesh-ui-spec.md §10-6) */
     daw_switch(&pressed);                                         /* < + > together: SYNTH <-> DAW (ui_daw.c) */
     if (daw_on) {                                                 /* DAW mode: every control sends MIDI */
         daw_input(pressed, now);
         return;
     }
-    if (pressed & (1u << SMK_BTN_LEFT | 1u << SMK_BTN_RIGHT)) {   /* < >: SEQ held: the step pages; the visualiser:
+#endif
+    if ((pressed & (1u << SMK_BTN_LEFT | 1u << SMK_BTN_RIGHT))
+#if SMK_MESH_BUILD
+        && !mesh_shown()                                          /* (a Mesh screen: its own < >, mesh_buttons) */
+#endif
+        ) {   /* < >: SEQ held: the step pages; the visualiser:
                                                                 * its style; else the pages, as SELECT (never the tempo) */
         int32_t d = (pressed >> SMK_BTN_RIGHT) & 1u ? 1 : -1;
         if (ui.layer == LY_FX) {                          /* the punch page: < or > turns to page 2 and back; page 2
@@ -1431,7 +1482,7 @@ UI_SMALL static void ui_input(void)
         static uint32_t pd_t;
         static uint8_t pd_fbank;
         uint32_t kb = 1u << SMK_BTN_KNOB_BANK, fbk = 1u << SMK_BTN_FADER_BANK;
-        if ((pressed & (kb | fbk)) && (fm1_in.buttons & (kb | fbk)) == (kb | fbk)) {
+        if ((pressed & (kb | fbk)) && (fm1_in.buttons & (kb | fbk)) == (kb | fbk) && !SMK_MESH_BUILD) {
             pressed &= ~(kb | fbk);
             if (fm1_ms - pd_t >= 180u) {
                 pd_t = fm1_ms;
@@ -1484,6 +1535,9 @@ UI_SMALL static void ui_input(void)
     uint32_t home = btn_hold(&ui.home_t0, B_HOME, now, 1);
     int32_t s;
     int layered;
+#if SMK_MESH_BUILD
+    mesh_buttons(&pressed, &home);                      /* PATCH, PARA, CHORD, BT, KNOB BANK, < > (mesh_ui.c) */
+#endif
 #if BOARD_SMK37
     if (pressed & 1u << SMK_BTN_KNOB_BANK) {            /* KNOB BANK: pins the pad picker open / closes it */
         fb_close();                                     /* (the FADER BANK screen goes: one at a time) */
@@ -1498,6 +1552,9 @@ UI_SMALL static void ui_input(void)
 #if SMK_VOC_LEAN
         if (vis_shown())
             vp_hits |= h;                               /* (the vocoder page's: vp_input, below) */
+#endif
+#if SMK_MESH_BUILD
+        mesh_pads(h);                                   /* (HOME's pads) */
 #endif
     }
     if (pick_shown()) {                                 /* OCT- / OCT+: the sound before / after (on to the next page);
@@ -1523,6 +1580,11 @@ UI_SMALL static void ui_input(void)
         home = BT_HOLD;
 #endif
     enc_hold = 0;                                       /* (panel.c: every knob readable again this pass) */
+#if SMK_MESH_BUILD
+    if (mesh_shown())
+        mesh_knobs();                                   /* all eight (the Mesh screens, MS PERFORM over any page) */
+    if (!mesh_perf_up())
+#endif
 #if SMK_VOC_LEAN
     vp_input(&pressed, &home);                          /* the vocoder page: its knobs, pads, PATCH (ui_vpage.c) */
 #endif
@@ -1583,10 +1645,12 @@ UI_SMALL static void ui_input(void)
     }
     pressed &= ~(ly_bit[LY_FX] | ly_bit[LY_ERASE] | ly_bit[LY_ROLL] | ly_bit[LY_STEP] | ly_bit[LY_SCALE] | ly_bit[LY_MIX] |
                  ly_bit[LY_SONG]);
+#if !SMK_MESH_BUILD                                     /* (Mesh: REC is the ERASE layer's button, ui_layers.c) */
     holds_input(pressed, fm1_ms);
+#endif
     pressed &= ~((on_song_page() ? 0u : 1u << panel.btn[B_REC]) | (1u << panel.btn[B_SAVE]));
     if (layered || ui.hold_kind) {                      /* a layer / a hold: the rest waits */
-        if (!punch.hold && (s = panel_enc(EN_SELECT)) != 0) {   /* (the tempo always; not on the PUNCH page, FX held
+        if (!punch.hold && (s = panel_enc(EN_SELECT)) != 0 && !SMK_MESH_BUILD) {   /* (the tempo always; not on the PUNCH page, FX held
                                                          * or locked: SELECT is its fade only, 2.8.1. Not read again
                                                          * here: a detent the scan ISR counts after the fade's read
                                                          * waits for the fade's next read, it is never the tempo) */
@@ -1688,6 +1752,11 @@ UI_SMALL static void ui_input(void)
         case B_ENV:
             open_family(FAM_ENV);
             break;
+#if SMK_MESH_BUILD
+        case B_ARP:                                     /* (Mesh: ARP tapped, its pages; not a layer) */
+            open_family(FAM_ARP);
+            break;
+#endif
         case B_LFO:
 #ifdef SMK_HARM
             if (hm_on && (TSEL == &trk[0] || (VP_SHOWN() && vis_pg))) {   /* HARMONY, T1 selected or its page up:
@@ -1722,6 +1791,14 @@ UI_SMALL static void ui_input(void)
     if (song.seq_mode && cur_page()->scope == SC_STEP && !ui.sheet)
         seq_entry(notes);                                 /* (and the MIDI keyboard's: midi_entry) */
 
+#if SMK_MESH_BUILD
+    if (mesh_shown())
+        return;                                         /* (its knobs read above) */
+    if (!vis_shown())
+        mesh_perf_knobs();                              /* K1-K4 PERFORM on the kept pages (mesh-ui-spec.md §2); the
+                                                         * tempo is GLOBAL's only, the track the lane's */
+    if (0)
+#endif
     if (on_notes_page() && (s = panel_enc(EN_PRESET)) != 0) {   /* (2.7.2) NOTES: PRESETS zooms, 8 .. 64 steps */
         ui.zoom = (uint8_t)(clamp((int32_t)(int8_t)ui.zoom + (s > 0 ? 1 : -1), -1, 2));
         ui.force = 1;

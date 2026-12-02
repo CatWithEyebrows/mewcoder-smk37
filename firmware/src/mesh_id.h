@@ -1,0 +1,263 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Mewcoder Mesh: the Mesh ID table (mesh-ui-spec.md §1: one parameter table). Every Mesh control has a fixed ID (a
+ * byte, append-only: projects, the CC map, the motion and the editor keep them). The pages, the fader banks, PERFORM's
+ * knobs and the lanes' quick controls set values through mesh_turn / mesh_set only.
+ * Where a value lives (MK_*):
+ *   MK_OWN  mesh_v[id]: Mesh's own (the MS voice's panel until build 4 plays it, the modes, the sweeps ...)
+ *   MK_TP   trk[a].p[b]
+ *   MK_G    song.g[b]
+ *   MK_U8   a uint8_t of the vocoder / harmoniser / punch (p), 0 .. max; drawn as its menu row (mi = the MI_ item)
+ *   MK_I16  an int16_t (p), min .. max
+ *   MK_I8   an int8_t (p), min .. max
+ * The MS voice (build 4) is not here yet: its values are kept (MK_OWN) and drawn dim, except the carrier's filter,
+ * which today is the vocoder's saw carrier (CARRIER > CUTOFF / RESO), and the carrier track's level, pan and sends.
+ * Included by mesh_ui.c (after ui_menu.c, ui_vpage.c, ui_hpage.c). */
+#pragma once
+#if !SMK_MESH_BUILD
+#error "mesh_id.h: the Mesh build only"
+#endif
+
+enum { MK_OWN, MK_TP, MK_G, MK_U8, MK_I16, MK_I8 };
+
+/* the MS patch's IDs (CARRIER 0x00.., LINE the same + MID_LINE); a page row is four of them */
+enum {
+    MID_TYPE, MID_UNISON, MID_COPIES, MID_DETUNE,          /* VOICE  K1-K4 */
+    MID_V1LVL, MID_V2LVL, MID_NOISE, MID_RING,             /*        K5-K8 */
+    MID_V1SCALE, MID_V1WAVE, MID_V1PW, MID_V1FM,           /* OSC */
+    MID_V2SCALE, MID_V2WAVE, MID_V2PITCH, MID_V2FM,
+    MID_HPCUT, MID_HPPEAK, MID_HPMG, MID_HPEG,             /* FILTERS */
+    MID_LPCUT, MID_LPPEAK, MID_LPMG, MID_LPEG,
+    MID_E1DLY, MID_E1ATK, MID_E1REL, MID_E2HOLD,           /* ENVELOPES */
+    MID_E2ATK, MID_E2DEC, MID_E2SUS, MID_E2REL,
+    MID_MGWAVE, MID_MGFREQ, MID_SHSRC, MID_SHCLK,          /* MG / PLAY */
+    MID_PORTA, MID_VELVCA, MID_VELLPF, MID_SPREAD,
+    MID_GATE, MID_GPAT, MID_GRATE, MID_GDEPTH,             /* GATE / OUT */
+    MID_LEVEL, MID_PAN, MID_FXSEND, MID_REVSEND,
+    MID_PATH, MID_INPUT, MID_EXTLVL, MID_VCAMODE,          /* PATH / ESP (the LINE's) */
+    MID_ESPSIG, MID_ESPLOW, MID_ESPHIGH, MID_ESPTHR,
+    MID_SWEEP,                                             /* the section's SWEEP (bank G) */
+    MID_MS_N
+};
+#define MID_LINE 0x40u                                     /* + an MS ID: the LINE patch's */
+#define MID_PAGES_N 7u                                     /* VOICE OSC FILTERS ENVELOPES MG/PLAY GATE/OUT PATH/ESP */
+
+/* the rest (0x80..) */
+enum {
+    MID_GSWEEP = 0x80,                                     /* the global SWEEP (§6a) */
+    MID_LVOC, MID_LHARM, MID_LMS, MID_LLINE,               /* bank A LEVELS */
+    MID_VBYP, MID_VBRG, MID_VADD, MID_VFX,                 /* HOME VOC quick: BYPASS (DRY), BRIDGING, ADDITION, FX SEND */
+    MID_HMIX, MID_HFB, MID_HVIN, MID_HFX,                  /* HOME HARM quick: MIX, FEEDBACK, VOICE IN, FX SEND */
+    MID_HMIC1, MID_HMIC2, MID_HMIC3,                       /* bank D: the voices' MICRO */
+    MID_TRIML, MID_TRIMR, MID_DRY,                         /* bank F INPUT */
+    MID_SVOC, MID_SHARM, MID_SMS, MID_FXRET,               /* bank E SENDS */
+    MID_SLOTA, MID_SLOTB,                                  /* bank G: the slots' SWEEP (build 4: the slots) */
+    MID_PFADE, MID_PXFADE, MID_MLEN, MID_UNDO,             /* HOME PERFORM quick: FADE, XFADE, MOTION LENGTH, UNDO */
+    MID_VOCON, MID_HARMON, MID_CHAIN, MID_ORDER,           /* HOME pads 5-8 */
+    MID_LOOPLEN, MID_BRGRID,                               /* LOOP's length, BEAT REPEAT's grid */
+    MID_RSIZE, MID_RDAMP, MID_DTIME, MID_DFDBK,            /* the FX page (today's reverb and delay, until build 3) */
+    MID_DMIX, MID_HPITCH,
+    MID_CHORD, MID_STRUM, MID_VLEAD,                       /* the CHORD page (SEQ MS: track 3 until build 5) */
+    MID_END
+};
+#define MESH_NV 256u
+
+static int16_t mesh_v[MESH_NV];                            /* MK_OWN values (the project keeps them: part 2) */
+static uint8_t mesh_perf[4] = {MID_LPCUT, MID_LPPEAK, MID_LPMG, MID_GSWEEP};   /* PERFORM K1-K4 (§4.1) */
+
+typedef struct {
+    param_desc_t d;
+    uint8_t kind, a, b, mi;                                /* MK_TP: track a, param b; MK_G: b; MK_U8: mi (its row) */
+    void *p;
+} mesh_id_t;
+
+static const char *const NM_MTYPE[] = {"MS-20", "MS-10"};
+static const char *const NM_UNI[] = {"OFF", "VOICE", "OSC"};
+static const char *const NM_RING[] = {"VCO", "INPUT"};
+static const char *const NM_V1W[] = {"TRI", "SAW", "PULSE", "NOISE"};
+static const char *const NM_V2W[] = {"SAW", "SQR", "NARROW", "RING"};
+static const char *const NM_V1S[] = {"32'", "16'", "8'", "4'"};
+static const char *const NM_V2S[] = {"16'", "8'", "4'", "2'"};
+static const char *const NM_MGW[] = {"TRI", "SAW", "RAMP", "RECT"};
+static const char *const NM_SHS[] = {"NOISE", "MG", "INPUT"};
+static const char *const NM_SHC[] = {"MG", "TEMPO", "GATE"};
+static const char *const NM_PATH[] = {"SYNTH", "FILTER", "MIX", "FOLLOW"};
+static const char *const NM_LIN[] = {"IN L", "IN R", "IN L+R"};
+static const char *const NM_VCA[] = {"KEYS", "TRIG", "DRONE"};
+static const char *const NM_ONOFF2[] = {"OFF", "ON"};
+static const char *const NM_CHAIN[] = {"CHAIN", "PARALLEL"};
+static const char *const NM_ORDER[] = {"VOC>HARM", "HARM>VOC"};
+static const char *const NM_LOOPL[] = {"1/32", "1/16", "1/8", "1/4", "1/2", "1BAR"};
+static const char *const NM_GRID[] = {"1/4", "1/8", "1/16", "1/32", "1/4T", "1/8T", "1/16T", "1/32T"};
+static const char *const NM_GPAT[] = {"1", "2", "3", "4", "5", "6", "7", "8"};
+
+#define MD(l, f, lo, hi, df, n) {l, f, lo, hi, df, n, 0}
+#define OWN(l, f, lo, hi, df, n) {MD(l, f, lo, hi, df, n), MK_OWN, 0, 0, 0, 0}
+#define TPID(l, f, lo, hi, df, t, pp) {MD(l, f, lo, hi, df, 0), MK_TP, t, pp, 0, 0}
+#define GID(l, f, lo, hi, df, g) {MD(l, f, lo, hi, df, 0), MK_G, 0, g, 0, 0}
+#define U8ID(l, hi, v, m) {MD(l, F_INT, 0, hi, 0, 0), MK_U8, 0, 0, m, (void *)&(v)}
+#define I16ID(l, f, lo, hi, df, v) {MD(l, f, lo, hi, df, 0), MK_I16, 0, 0, 0, (void *)&(v)}
+#define I8ID(l, f, lo, hi, df, v) {MD(l, f, lo, hi, df, 0), MK_I8, 0, 0, 0, (void *)&(v)}
+
+/* the CARRIER's MS IDs (the LINE's: the same, MK_OWN throughout until build 4) */
+static const mesh_id_t MESH_MS[MID_MS_N] = {
+    OWN("TYPE", F_ENUM, 0, 1, 0, NM_MTYPE), OWN("UNISON", F_ENUM, 0, 2, 0, NM_UNI), OWN("COPIES", F_INT, 2, 3, 2, 0),
+    OWN("DETUNE", F_INT, 0, 127, 12, 0),
+    OWN("VCO1", F_PCT, 0, 127, 127, 0), OWN("VCO2", F_PCT, 0, 127, 0, 0), OWN("NOISE", F_PCT, 0, 127, 0, 0),
+    OWN("RING", F_ENUM, 0, 1, 0, NM_RING),
+    OWN("SCALE", F_ENUM, 0, 3, 2, NM_V1S), OWN("WAVE", F_ENUM, 0, 3, 1, NM_V1W), OWN("PW", F_PCT, 0, 127, 64, 0),
+    OWN("FM MG", F_PCT, 0, 127, 0, 0),
+    OWN("SCALE", F_ENUM, 0, 3, 1, NM_V2S), OWN("WAVE", F_ENUM, 0, 3, 0, NM_V2W), OWN("PITCH", F_BIPCT, -64, 63, 0, 0),
+    OWN("FM EG", F_PCT, 0, 127, 0, 0),
+    OWN("HP CUT", F_CUTOFF, 0, 127, 0, 0), OWN("HP PEAK", F_PCT, 0, 127, 0, 0), OWN("HP MG", F_PCT, 0, 127, 0, 0),
+    OWN("HP EG2", F_PCT, 0, 127, 0, 0),
+    {MD("LP CUT", F_INT, 0, 127, 127, 0), MK_U8, 0, 0, MI_VCUT, (void *)&voc_cut},   /* (today's carrier: the saws') */
+    {MD("LP PEAK", F_INT, 0, 127, 0, 0), MK_U8, 0, 0, MI_VRES, (void *)&voc_res},
+    OWN("LP MG", F_PCT, 0, 127, 0, 0), OWN("LP EG2", F_PCT, 0, 127, 0, 0),
+    OWN("EG1 DLY", F_PCT, 0, 127, 0, 0), OWN("EG1 ATK", F_PCT, 0, 127, 0, 0), OWN("EG1 REL", F_PCT, 0, 127, 40, 0),
+    OWN("EG2 HOLD", F_PCT, 0, 127, 0, 0),
+    OWN("ATTACK", F_PCT, 0, 127, 0, 0), OWN("DECAY", F_PCT, 0, 127, 60, 0), OWN("SUSTAIN", F_PCT, 0, 127, 127, 0),
+    OWN("RELEASE", F_PCT, 0, 127, 20, 0),
+    OWN("MG WAVE", F_ENUM, 0, 3, 0, NM_MGW), OWN("MG FREQ", F_PCT, 0, 127, 50, 0),
+    OWN("S/H SRC", F_ENUM, 0, 2, 0, NM_SHS), OWN("S/H CLK", F_ENUM, 0, 2, 0, NM_SHC),
+    OWN("PORTA", F_PCT, 0, 127, 0, 0), OWN("VEL>VCA", F_PCT, 0, 127, 64, 0), OWN("VEL>LPF", F_PCT, 0, 127, 0, 0),
+    OWN("SPREAD", F_PCT, 0, 127, 0, 0),
+    OWN("GATE", F_ENUM, 0, 1, 0, NM_ONOFF2), OWN("PATTERN", F_ENUM, 0, 7, 0, NM_GPAT), OWN("RATE", F_PCT, 0, 127, 64, 0),
+    OWN("DEPTH", F_PCT, 0, 127, 127, 0),
+    TPID("LEVEL", F_PCT, 0, 127, 100, VOC_TRK, P_LEVEL), TPID("PAN", F_BIPCT, -64, 63, 0, VOC_TRK, P_PAN),
+    TPID("FX SEND", F_PCT, 0, 127, 0, VOC_TRK, P_DLY), TPID("REV SEND", F_PCT, 0, 127, 0, VOC_TRK, P_REV),
+    OWN("PATH", F_ENUM, 0, 3, 0, NM_PATH), OWN("INPUT", F_ENUM, 0, 2, 1, NM_LIN), OWN("EXT LVL", F_PCT, 0, 127, 100, 0),
+    OWN("VCA", F_ENUM, 0, 2, 0, NM_VCA),
+    OWN("SIG LVL", F_PCT, 0, 127, 64, 0), OWN("LOW CUT", F_PCT, 0, 127, 0, 0), OWN("HIGH CUT", F_PCT, 0, 127, 127, 0),
+    OWN("THRESH", F_PCT, 0, 127, 40, 0),
+    OWN("SWEEP", F_FILT, -64, 63, 0, 0),
+};
+
+static const mesh_id_t MESH_GL[MID_END - MID_GSWEEP] = {
+    GID("SWEEP", F_FILT, -64, 63, 0, G_FILT),             /* (the master's filter until the sections' sweeps, build 4:
+                                                           * after the units, so never on what feeds the vocoder) */
+    U8ID("VOC", VOC_LEVEL_N - 1u, voc_level, MI_VLVL), I16ID("HARM", F_PCT, 0, 127, 64, hm_wd),
+    TPID("MS", F_PCT, 0, 127, 100, VOC_TRK, P_LEVEL), OWN("LINE", F_PCT, 0, 127, 100, 0),
+    U8ID("BYPASS", VOC_MIX_N - 1u, voc_dry, MI_VDRY), U8ID("BRIDGING", VOC_BR_N - 1u, voc_bridge, MI_VBR),
+    U8ID("ADDITION", VOC_MIX_N - 1u, voc_hf, MI_VHF), TPID("FX SEND", F_PCT, 0, 127, 0, VOC_TRK, P_DLY),
+    I16ID("MIX", F_PCT, 0, 127, 64, hm_wd), I16ID("FEEDBACK", F_PCT, 0, 127, 0, hm_fb),
+    {MD("VOICE IN", F_PCT, 0, 127, 100, 0), MK_U8, 0, 0, 0, (void *)&hm_send[0]}, TPID("FX SEND", F_PCT, 0, 127, 0, 0, P_DLY),
+    I8ID("V1 MICRO", F_INT, -100, 100, 0, hs.mic[0]), I8ID("V2 MICRO", F_INT, -100, 100, 0, hs.mic[1]),
+    I8ID("V3 MICRO", F_INT, -100, 100, 0, hs.mic[2]),
+    U8ID("IN L TRIM", VOC_TRIM_N - 1u, voc_trim[0], MI_VTRL), U8ID("IN R TRIM", VOC_TRIM_N - 1u, voc_trim[1], MI_VTRR),
+    OWN("DRY", F_PCT, 0, 127, 0, 0),
+    TPID("VOC>FX", F_PCT, 0, 127, 0, VOC_TRK, P_DLY), TPID("HARM>FX", F_PCT, 0, 127, 0, 0, P_DLY),
+    OWN("MS>FX", F_PCT, 0, 127, 0, 0), GID("FX RET", F_PCT, 0, 127, 64, G_DMIX),
+    OWN("SLOT A", F_FILT, -64, 63, 0, 0), OWN("SLOT B", F_FILT, -64, 63, 0, 0),
+    GID("FADE", F_INT, 0, 15, 0, G_FXFADE), U8ID("XFADE", TPX_N - 1u, tp_xfl, MI_XFADE),
+    OWN("MOTION", F_INT, 1, 16, 4, 0), OWN("UNDO", F_INT, 0, 1, 0, 0),
+    OWN("VOC", F_ENUM, 0, 1, 1, NM_ONOFF2), OWN("HARM", F_ENUM, 0, 1, 0, NM_ONOFF2),
+    OWN("MODE", F_ENUM, 0, 1, 0, NM_CHAIN), OWN("ORDER", F_ENUM, 0, 1, 0, NM_ORDER),
+    OWN("LOOP", F_ENUM, 0, 5, 3, NM_LOOPL), OWN("GRID", F_ENUM, 0, 7, 2, NM_GRID),
+    GID("REV SIZE", F_PCT, 0, 127, 64, G_RSIZE), GID("REV DAMP", F_PCT, 0, 127, 64, G_RDAMP),
+    GID("DLY TIME", F_PCT, 0, 127, 64, G_DTIME), GID("FEEDBACK", F_PCT, 0, 127, 40, G_DFDBK),
+    GID("DLY MIX", F_PCT, 0, 127, 64, G_DMIX), I16ID("PITCH", F_BIPCT, -64, 63, 0, hm_pitch),
+    {MD("CHORD", F_ENUM, 0, 5, 0, N_CHORD), MK_TP, VOC_TRK, P_CHORD, 0, 0}, TPID("STRUM", F_INT, -60, 60, 0, VOC_TRK, P_STRUM),
+    {MD("VLEAD", F_ENUM, 0, 1, 0, N_ONOFF), MK_TP, VOC_TRK, P_VLEAD, 0, 0},
+};
+_Static_assert(sizeof MESH_GL / sizeof MESH_GL[0] == MID_END - MID_GSWEEP, "MESH_GL: one row an ID");
+
+/* the descriptor of an ID; 0 for none */
+static const mesh_id_t *mesh_id(uint32_t id)
+{
+    if (id < MID_LINE + MID_MS_N)
+        return (id & 0x3Fu) < MID_MS_N ? &MESH_MS[id & 0x3Fu] : 0;
+    if (id >= MID_GSWEEP && id < MID_END)
+        return &MESH_GL[id - MID_GSWEEP];
+    return 0;
+}
+/* the LINE's MS IDs are its own values (MK_OWN) until build 4: the carrier's links above are the CARRIER's only */
+static int mesh_line(uint32_t id) { return id >= MID_LINE && id < MID_LINE + MID_MS_N; }
+
+static int32_t mesh_get(uint32_t id)
+{
+    const mesh_id_t *m = mesh_id(id);
+    if (!m)
+        return 0;
+    if (mesh_line(id) || m->kind == MK_OWN)
+        return mesh_v[id & 0xFFu];
+    switch (m->kind) {
+    case MK_TP: return trk[m->a % NTRK].p[m->b];
+    case MK_G: return song.g[m->b];
+    case MK_U8: return *(const uint8_t *)m->p;
+    case MK_I16: return *(const int16_t *)m->p;
+    default: return *(const int8_t *)m->p;
+    }
+}
+static void mesh_set(uint32_t id, int32_t v)
+{
+    const mesh_id_t *m = mesh_id(id);
+    if (!m)
+        return;
+    v = clamp(v, m->d.min, m->d.max);
+    if (mesh_line(id) || m->kind == MK_OWN) {
+        mesh_v[id & 0xFFu] = (int16_t)v;
+        return;
+    }
+    switch (m->kind) {
+    case MK_TP: trk[m->a % NTRK].p[m->b] = (int16_t)v; break;
+    case MK_G: song.g[m->b] = (int16_t)v; break;
+    case MK_U8: *(uint8_t *)m->p = (uint8_t)v; break;
+    case MK_I16: *(int16_t *)m->p = (int16_t)v; break;
+    default: *(int8_t *)m->p = (int8_t)v; break;
+    }
+}
+/* a knob's detents (accelerated over the range, as the pages') */
+static void mesh_turn(uint32_t id, uint32_t role, int32_t s)
+{
+    const mesh_id_t *m = mesh_id(id);
+    if (!m)
+        return;
+    mesh_set(id, mesh_get(id) + (m->d.names || m->d.max - m->d.min < 24 ? (s > 0 ? 1 : -1) : accel(role, s, m->d.max - m->d.min)));
+}
+/* a fader 0..127 onto the ID's range */
+static void mesh_fader(uint32_t id, uint32_t pos)
+{
+    const mesh_id_t *m = mesh_id(id);
+    if (m)
+        mesh_set(id, m->d.min + (int32_t)((pos & 127u) * (uint32_t)(m->d.max - m->d.min) + 63u) / 127);
+}
+/* the ID's value as text (the menu row's words where it is one) */
+static void mesh_text(uint32_t id, char *val, uint32_t n)
+{
+    const mesh_id_t *m = mesh_id(id);
+    const char *unit;
+    char b[16];
+    val[0] = 0;
+    if (!m)
+        return;
+    if (!mesh_line(id) && m->kind == MK_U8 && m->mi) {
+        uint16_t c;
+        const char *t = mi_value(m->mi, &c);
+        str_cpy(val, t ? t : "", n);
+        return;
+    }
+    param_format(&m->d, mesh_get(id), b, &unit);
+    str_cpy(val, b, n);
+    if (unit && *unit && str_len(val) + str_len(unit) < n)
+        str_cpy(val + str_len(val), unit, n - str_len(val));
+}
+/* the voice's values that sound today (the rest wait for build 4's MS voice: drawn dim) */
+static int mesh_live(uint32_t id)
+{
+    const mesh_id_t *m = mesh_id(id);
+    if (!m)
+        return 0;
+    if (id < MID_LINE + MID_MS_N)
+        return !mesh_line(id) && m->kind != MK_OWN;
+    return m->kind != MK_OWN || id == MID_VOCON || id == MID_HARMON || id == MID_LOOPLEN || id == MID_BRGRID ||
+           0;
+}
+static void mesh_defaults(void)                            /* the own values to their defaults (a new project) */
+{
+    uint32_t i;
+    for (i = 0; i < MESH_NV; i++) {
+        const mesh_id_t *m = mesh_id(i);
+        if (m && (mesh_line(i) || m->kind == MK_OWN))
+            mesh_v[i] = m->d.def;
+    }
+}

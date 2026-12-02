@@ -95,6 +95,9 @@
 #include "audio.c"
 #include "cpu1.c"           /* the second core: boot, self-test, state (ABOUT, console) */
 #include "panel.c"
+#if SMK_MESH_BUILD
+#include "mesh_ui.h"          /* Mewcoder Mesh: the shell's entry points (mesh_ui.c, below) */
+#endif
 #include "ui.c"
 #include "ui_song.c"
 #include "ui_studio.c"
@@ -124,6 +127,9 @@ static uint8_t vis_pg;                   /* which page is up there: 0 the vocode
 #include "ui_daw.c"           /* SMK-37: DAW mode: its input, screens, lights and map editor */
 #if SMK_VOC_LEAN
 #include "ui_vpage.c"          /* the vocoder build: the vocoder page (vocoder-ui-spec.md §3e-5) */
+#endif
+#if SMK_MESH_BUILD
+#include "mesh_ui.c"           /* Mewcoder Mesh: the shell (mesh-ui-spec.md) */
 #endif
 #endif
 #ifndef FELUCCA_FLASH

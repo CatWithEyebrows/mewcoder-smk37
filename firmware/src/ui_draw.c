@@ -1161,6 +1161,20 @@ UI_SMALL static void ui_draw(void)
         ui.force = 1;
     }
 #endif
+#if SMK_MESH_BUILD
+    mesh_fix();                                         /* (no TRACKS screen in Mesh: HOME) */
+    if (mesh_shown()) {                                 /* HOME's lanes, the MS pages, MS PERFORM (mesh_ui.c) */
+        mesh_draw();
+        vis_shown_last = 0;                             /* (a page under it: drawn whole when it goes) */
+        ui_timers();
+        ui.force = 0;
+        return;
+    }
+    if (mesh_left()) {
+        lcd_fill(0, 0, 240, 240, C_BLACK);
+        ui.force = 1;
+    }
+#endif
     if (!ui.menu && (ui.layer != LY_PLAY || ui.hold_kind)) {   /* a layer held / a hold to confirm */
         if (ui.hold_kind)
             hold_screen_draw();

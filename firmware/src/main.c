@@ -450,6 +450,9 @@ UI_SMALL static void felucca_init(void)
     song.g[G_RMCH] = midi_set[8];                    /* (2.7) GLO > MIDI 3: REMOTE */
     song.g[G_FXFADE] = fxfade;                        /* (2.7.2) GLO > MASTER 2: the punch-in FX fade */                    /* (2.7) GLO > MIDI 3: FX CH */   /* settings of the FM-1) */
     layers_init();                            /* the panel's layer buttons for the keys (ui_layers.c) */
+#if SMK_MESH_BUILD
+    mesh_init();                              /* Mewcoder Mesh: HOME, the Mesh IDs' own values (mesh_ui.c) */
+#endif
     go_home();
     ui.force = 1;
 }

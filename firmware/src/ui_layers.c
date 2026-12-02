@@ -21,7 +21,13 @@
  * The keys' part runs in the audio ISR (seq.c layer_now: no lag, no lost press); the SEQ, SEL and
  * GLO keys come to the UI through seq.c lk_q. HOLD: REC held clears the track, SAVE held saves the
  * project (a ring fills; let go before and nothing happens). */
+#if SMK_MESH_BUILD
+/* Mewcoder Mesh (mesh-ui-spec.md §3): ERASE on REC held, the roll on NOTE REPEAT held, no song layer (BT: SAVE); PARA
+ * is MS PERFORM's (mesh_ui.c), ARP's tap its pages */
+static const uint8_t LAYER_BTN[LY_COUNT] = {NB, B_FX, B_REC, B_LFO, B_SEQ, B_SCL, B_GLO, NB};
+#else
 static const uint8_t LAYER_BTN[LY_COUNT] = {NB, B_FX, B_EDIT, B_ARP, B_SEQ, B_SCL, B_GLO, B_SAVE};
+#endif
 static const char *const LAYER_NAME[LY_COUNT] = {"", "punch", "erase", "roll", "steps", "key", "mix", "song"};
 static void section_store(uint32_t s);                  /* project.c */
 static void section_load(uint32_t s);
@@ -40,7 +46,11 @@ UI_SMALL static void layers_init(void)
 {
     uint32_t l;
     for (l = LY_FX; l < LY_COUNT; l++)
+#if SMK_MESH_BUILD
+        ly_bit[l] = LAYER_BTN[l] < NB ? 1u << panel.btn[LAYER_BTN[l]] : 0u;   /* (Mesh: a layer with no button) */
+#else
         ly_bit[l] = 1u << panel.btn[LAYER_BTN[l]];
+#endif
     dyn_bit[0] = 1u << panel.btn[B_OCTDN];
     dyn_bit[1] = 1u << panel.btn[B_OCTUP];
     ft_btn_mask = 1u << panel.btn[B_REC];
