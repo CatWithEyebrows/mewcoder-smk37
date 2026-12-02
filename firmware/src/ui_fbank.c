@@ -2,8 +2,33 @@
  * SMK-37 Pro: Copyright (C) 2026 M. Geisler (genkigenki/makkuro) */
 /* The FADER BANK screen: the four banks, the active one lit, what faders 1..4 set (track colours).
  * FADER BANK opens it and then steps the bank, as < > and SELECT (K2, or K6) do; PATCH closes it, or it closes by itself. */
+#if SMK_MESH_BUILD
+#include "mesh_id.h"
+/* Mewcoder Mesh (mesh-ui-spec.md §6): seven banks of Mesh IDs; B, C and the first of G the open patch's (CARRIER or
+ * LINE, as PARA last flipped); a fader picks up its ID's value (main.c smk_faders: the position compared, no jump) */
+static const char *const FB_NAME[7] = {"LEVELS", "MS FILTER", "MS ENV", "HARM", "SENDS", "INPUT", "SWEEPS"};
+static const uint8_t MESH_FB[7][4] = {{MID_LVOC, MID_LHARM, MID_LMS, MID_LLINE},
+                                      {MID_LPCUT, MID_LPPEAK, MID_LPEG, MID_HPCUT},
+                                      {MID_E2ATK, MID_E2DEC, MID_E2SUS, MID_E2REL},
+                                      {MID_HMIC1, MID_HMIC2, MID_HMIC3, MID_HFB},
+                                      {MID_SVOC, MID_SHARM, MID_SMS, MID_FXRET},
+                                      {MID_TRIML, MID_TRIMR, MID_HVIN, MID_DRY},
+                                      {MID_SWEEP, MID_LINE + MID_SWEEP, MID_SLOTA, MID_SLOTB}};
+static uint32_t mesh_fb_id(uint32_t b, uint32_t i)
+{
+    uint32_t id = MESH_FB[b % 7u][i & 3u];
+    return (b % 7u == 1u || b % 7u == 2u) ? id + mesh_patch_base() : id;
+}
+static uint32_t mesh_pos(uint32_t id)              /* the ID's value as a fader position, 0 .. 127 */
+{
+    const mesh_id_t *m = mesh_id(id);
+    int32_t r = m ? m->d.max - m->d.min : 0;
+    return r > 0 ? (uint32_t)((mesh_get(id) - m->d.min) * 127 + r / 2) / (uint32_t)r : 0u;
+}
+#else
 static const char *const FB_NAME[8] = {"LEVEL", "FILTER", "REVERB", "DELAY", "HARM", "LANE", "IN", "RING"};   /* (SEND: SENDS was wider than
                                                     * a sixth of the screen) */
+#endif
 static const param_desc_t FB_NONE = {"--", F_PCT, 0, 0, 0, 0, 0};   /* (a fader with nothing to set: min == max) */
 /* (FB_N, the banks, and the pin and PICKUP state: ui_input.c; a test that includes this file alone: four banks, and
  * the state here) */
@@ -103,6 +128,21 @@ static int fb_ring_ok(uint32_t i)
 }
 #endif
 /* what fader i sets in bank b (main.c smk_faders) */
+#if SMK_MESH_BUILD
+static const param_desc_t *fb_param(uint32_t b, uint32_t i, int16_t **vp)
+{
+    static int16_t pos[4];
+    static param_desc_t d[4];
+    uint32_t id = mesh_fb_id(b, i);
+    const mesh_id_t *m = mesh_id(id);
+    pos[i & 3u] = (int16_t)mesh_pos(id);
+    *vp = &pos[i & 3u];
+    if (!m)
+        return &FB_NONE;
+    d[i & 3u] = (param_desc_t){m->d.label, F_PCT, 0, 127, 0, 0, 0};
+    return &d[i & 3u];
+}
+#else
 static const param_desc_t *fb_param(uint32_t b, uint32_t i, int16_t **vp)
 {
     static const uint8_t TID[4] = {P_LEVEL, P_TFLT, P_REV, P_DLY}, GID[4] = {G_DRLVL, 0, G_DRREV, G_DRDLY};
@@ -186,6 +226,7 @@ static const param_desc_t *fb_param(uint32_t b, uint32_t i, int16_t **vp)
     return &TP[TID[b & 3u]];
 }
 
+#endif
 /* v (>= 0) with dec decimals and its leading zero: "0.5", "0.930" (libc.c fmt_fix writes ".5": its callers on the
  * FM-1 never pass less than 1, and it stays as it is there) */
 static void fmt_fixz(char *b, uint32_t v, int dec)
@@ -203,6 +244,18 @@ static void fmt_fixz(char *b, uint32_t v, int dec)
 }
 /* fader i of bank b: its label (10) and its value with the unit (20), as this screen shows them (the HARMONY page's
  * header too: ui_hpage.c hp_fader); its descriptor, *vp its value */
+#if SMK_MESH_BUILD
+static const param_desc_t *fb_text(uint32_t b, uint32_t i, char *lab, char *v2, int16_t **vp)
+{
+    const param_desc_t *d = fb_param(b, i, vp);
+    uint32_t id = mesh_fb_id(b, i);
+    str_cpy(lab, d->label, 10);
+    mesh_text(id, v2, 20);
+    if (!mesh_live(id) && str_len(v2) + 2u < 20u)
+        str_cpy(v2 + str_len(v2), " *", 20 - str_len(v2));   /* (* : kept, not sounding until its build) */
+    return d;
+}
+#else
 static const param_desc_t *fb_text(uint32_t b, uint32_t i, char *lab, char *v2, int16_t **vp)
 {
     char val[12];
@@ -250,6 +303,7 @@ static const param_desc_t *fb_text(uint32_t b, uint32_t i, char *lab, char *v2, 
     str_cpy(v2 + str_len(v2), unit, 20 - str_len(v2));
     return d;
 }
+#endif
 #if SMK_UAC_IN_PROBE && SMK_HARM_BUILD
 /* FADER BANK G's meters (harmoniser-spec.md §14): under each fader, its lane's input level as it plays, on the source's
  * scale, 2 dB a step from -42 to +6 dB: green, amber from -6 dB, red from +4 (the lane's limiter acts at +5); a red tick
@@ -317,7 +371,7 @@ static void fb_draw(void)
 #endif
     if (!ui.force && sig == shown) {
 #if SMK_UAC_IN_PROBE && SMK_HARM_BUILD
-        if (b == 6u)
+        if (b == 6u && !SMK_MESH_BUILD)
             fb_meters(0);                              /* (bank G: the lanes' meters, as they play) */
 #endif
         return;
@@ -372,13 +426,15 @@ static void fb_draw(void)
             {
                 char h[24] = "< >  K2  FADER BANK";
                 h[6] = knob_digit(EN_SELECT);          /* (SELECT: K2, or K6, HOME menu > SCREEN > KNOB LAYOUT) */
+                if (SMK_MESH_BUILD)
+                    str_cpy(h, "< >  FADER BANK", sizeof h);
                 cv_text((240 - text_w(&FONT_S, h)) / 2, 100, &FONT_S, h, TE_G3);
             }
         }
         cv_blit(0, half * 120u);
     }
 #if SMK_UAC_IN_PROBE && SMK_HARM_BUILD
-    if (b == 6u)
+    if (b == 6u && !SMK_MESH_BUILD)
         fb_meters(1);                                  /* (over the rows just drawn) */
 #endif
 }

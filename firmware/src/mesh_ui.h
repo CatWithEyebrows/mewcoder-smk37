@@ -17,3 +17,4 @@ static int mesh_pads_taken(void);
 static void mesh_leds(void);
 static void mesh_init(void);
 static uint8_t mesh_perf_up(void);               /* PARA held / locked: MS PERFORM over the page */
+static uint32_t mesh_patch_base(void);           /* the open patch's ID base: 0 CARRIER, MID_LINE */

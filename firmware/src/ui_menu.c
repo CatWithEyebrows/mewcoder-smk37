@@ -165,7 +165,55 @@ static const char *const MI_NAME[MI_COUNT] = {"COLOR", "ZOOM",
 #else
 #define SMK_CEM_ROWS_OK 1
 #endif
-#if SMK_UAC_IN_PROBE && !SMK_HARM_BUILD           /* Mewcoder: POLY CAP after ENVELOPE */
+#if SMK_MESH_BUILD
+/* Mewcoder Mesh (mesh-ui-spec.md §7): its own sections and rows (no DAW, drums, SLOOP lanes, CEM / TRACK FILTER, STEREO
+ * PAIR). A row is a position: MI_AT(p) the item there, ui.menu_sel a position; the rows that come with later builds
+ * (MODE, MS, SLOTS, FX) join then */
+static const uint8_t MESH_ROWS[] = {
+    MI_COLOR, MI_ZOOM, MI_KLAY, MI_ACCEL,                        /* SCREEN */
+    MI_LIGHTS, MI_KEYS, MI_NOTES, MI_SAVER,                      /* LIGHTS */
+    MI_LOWCUT, MI_LIMIT, MI_USB,                                 /* AUDIO */
+#if FELUCCA_CDC
+    MI_SERIAL,
+#endif
+    MI_VTRL, MI_VTRR,                                            /* INPUT */
+#if !SMK_UAC_PROBE
+    MI_UIN,
+#endif
+    MI_LAYOUT, MI_SRATE, MI_SFILT, MI_SLVL,                      /* USB */
+    MI_PC1, MI_PC3,                                              /* POLY CAP */
+    MI_VSETUP, MI_VCARR, MI_VINL, MI_VINR,                       /* SETUP */
+    MI_VMODE, MI_VLVL, MI_VDRY, MI_VHF,                          /* VOCODER */
+    MI_VCUT, MI_VRES, MI_VVM, MI_VPINK,                          /* CARRIER */
+    MI_VBR, MI_VTHR, MI_VAGC, MI_VMWA,                           /* SILENCE */
+    MI_VTILT, MI_VCOL, MI_VBLEND, MI_VNORM,                      /* BRIDGE TONE */
+    MI_VEATT, MI_VEREL, MI_VGDEL, MI_VBRM,                       /* ENVELOPE */
+    MI_VFHQ,                                                     /* QUALITY */
+    MI_HON, MI_HINT, MI_HNOTE, MI_LMONO,                         /* HARMONY */
+    MI_LT0, MI_LR0,                                              /* LANE: the voice's THIN and RATE */
+    MI_SFX, MI_PFADE, MI_XFADE, MI_CURVE,                        /* PUNCH */
+    MI_RTRIP, MI_RVAR,                                           /* PUNCH 2 */
+    MI_ADV, MI_FRET,                                             /* SEQ */
+    MI_VEL, MI_BUP, MI_BDN,                                      /* PLAY */
+    MI_TRS,                                                      /* MIDI */
+    MI_CPU1, MI_PANEL, MI_LCLEAR, MI_ABOUT};                     /* SYSTEM */
+#define MI_NPOS ((uint32_t)sizeof MESH_ROWS)
+#define MI_AT(p) ((uint32_t)MESH_ROWS[(p) % MI_NPOS])
+enum { MS_SCREEN, MS_LIGHTS, MS_AUDIO, MS_INPUT, MS_USB, MS_PCAP, MS_SETUP, MS_VOC, MS_CARR, MS_SIL, MS_TONE, MS_ENV,
+       MS_QUAL, MS_HARM, MS_LANE, MS_PUNCH, MS_PUNCH2, MS_SEQ, MS_PLAY, MS_MIDI, MS_SYSTEM, MS_COUNT };
+static const char *const MS_NAME[MS_COUNT] = {"SCREEN", "LIGHTS", "AUDIO", "INPUT", "USB", "POLY CAP", "SETUP", "VOCODER",
+                                              "CARRIER", "SILENCE", "BRIDGE TONE", "ENVELOPE", "QUALITY", "HARMONY",
+                                              "LANE", "PUNCH", "PUNCH 2", "SEQ", "PLAY", "MIDI", "SYSTEM"};
+#define MP_A (8u)
+#define MP_I (MP_A + 3u + (uint32_t)(FELUCCA_CDC != 0))
+#define MP_U (MP_I + 2u + (uint32_t)!SMK_UAC_PROBE)
+static const uint8_t MS_FIRST[MS_COUNT + 1] = {0, 4, MP_A, MP_I, MP_U, MP_U + 4u, MP_U + 6u, MP_U + 10u, MP_U + 14u,
+                                               MP_U + 18u, MP_U + 22u, MP_U + 26u, MP_U + 30u, MP_U + 31u, MP_U + 35u,
+                                               MP_U + 37u, MP_U + 41u, MP_U + 43u, MP_U + 45u, MP_U + 48u, MP_U + 49u,
+                                               MP_U + 53u};
+_Static_assert(MP_U + 53u == sizeof MESH_ROWS, "MESH_ROWS: the sections' rows");
+#define MI_VOC0 MI_VSETUP
+#elif SMK_UAC_IN_PROBE && !SMK_HARM_BUILD           /* Mewcoder: POLY CAP after ENVELOPE */
 enum { MS_SCREEN, MS_LIGHTS, MS_AUDIO, MS_USB, MS_STEMS, MS_PUNCH, MS_PUNCH2, MS_SETUP, MS_INPUT, MS_VOC, MS_CARR, MS_SIL, MS_TONE, MS_QUAL,
        MS_ENV, MS_PCAP, MS_FILT_E MS_SEQ, MS_PLAY, MS_MIDI, MS_DAW, MS_SYSTEM, MS_COUNT };
 static const char *const MS_NAME[MS_COUNT] = {"SCREEN", "LIGHTS", "AUDIO", "USB", "STEMS", "PUNCH", "PUNCH 2", "SETUP", "INPUT", "VOCODER",
@@ -218,6 +266,10 @@ static const uint8_t MS_FIRST[MS_COUNT + 1] = {MI_COLOR, MI_LIGHTS, MI_LOWCUT, M
 #define MS_GAP 6                                   /* (2.7.1: five sections: 6, the last ends at 236) */
 #endif
 
+#ifndef MI_AT
+#define MI_NPOS MI_COUNT                           /* (the builds but Mesh: a row's position is its item) */
+#define MI_AT(p) (p)
+#endif
 UI_SMALL static int mi_cpu1_have(void)                      /* the second core is running (cpu1.c; the host tests have no cpu1.c) */
 {
 #if FELUCCA_CPU1
@@ -804,7 +856,7 @@ UI_SMALL static void mtr_draw(int32_t x, int32_t y, uint32_t c)
 #endif
 UI_SMALL static void draw_menu(void)
 {
-    uint32_t i, pass, sec = mi_sec(ui.menu_sel % MI_COUNT);
+    uint32_t i, pass, sec = mi_sec(ui.menu_sel % MI_NPOS);
     uint32_t sig = ui.menu * 7u + ui.menu_sel * 131u + settings.palette * 1009u + settings.lowcut * 7919u +
                    settings.zoom * 104729u + lights_lvl * 1299709u + lights_keys * 15485863u + ml_count() * 2654435u +
                    lights_notes * 32452843u + usb_full * 49979687u + usb_serial * 86028121u + usb_rate * 15486719u + theme_shown() * 32452867u + theme.crc + cpu1_off * 122949829u +
@@ -849,7 +901,7 @@ UI_SMALL static void draw_menu(void)
         uint32_t k;
         for (k = MS_FIRST[sec]; k < MS_FIRST[sec + 1u]; k++) {
             uint16_t c = 0;
-            const char *v = mi_value(k, &c), *g0 = mi_guide(k, 0), *g1 = mi_guide(k, 1);
+            const char *v = mi_value(MI_AT(k), &c), *g0 = mi_guide(MI_AT(k), 0), *g1 = mi_guide(MI_AT(k), 1);
             sig = str_hash(sig, v ? v : "") * 31u + c;
             sig = str_hash(sig, g0 ? g0 : "");
             sig = str_hash(sig, g1 ? g1 : "");
@@ -948,6 +1000,9 @@ UI_SMALL static void draw_menu(void)
                 uint32_t r = i - MS_FIRST[sec];
                 int32_t y = MI_Y0 + (int32_t)r * MI_DY, xv;
                 int cur = i == ui.menu_sel;
+#if SMK_MESH_BUILD
+                uint32_t i = MI_AT(r + MS_FIRST[sec]);   /* (Mesh: the item at this position; the rest as below) */
+#endif
                 uint16_t vc;
                 const char *v = mi_value(i, &vc);
 #if BOARD_SMK37
@@ -1458,7 +1513,7 @@ UI_SMALL static void menu_input(uint32_t pressed)
 {
     int32_t s;
     uint32_t k, ok = (pressed >> panel.btn[B_OCTUP]) & 1u, back = (pressed >> panel.btn[B_OCTDN]) & 1u;
-    uint32_t sel = ui.menu_sel % MI_COUNT, sec = mi_sec(sel), n = MS_FIRST[sec + 1u] - MS_FIRST[sec];
+    uint32_t sel = ui.menu_sel % MI_NPOS, sec = mi_sec(sel), n = MS_FIRST[sec + 1u] - MS_FIRST[sec];
     if (back) {
         if (ui.menu == 2)
             ui.menu = 1, ui.force = 1;
@@ -1484,9 +1539,9 @@ UI_SMALL static void menu_input(uint32_t pressed)
     for (k = 0; k < 4u; k++)
         if ((s = panel_enc(EN_K1 + k)) != 0 && k < n) {
             ui.menu_sel = (uint8_t)(MS_FIRST[sec] + k);   /* (the cursor follows the knob turned) */
-            mi_set(MS_FIRST[sec] + k, s);
+            mi_set(MI_AT(MS_FIRST[sec] + k), s);
         }
     if (ok)
-        mi_set(ui.menu_sel % MI_COUNT, 0);
+        mi_set(MI_AT(ui.menu_sel % MI_NPOS), 0);
     enc_drop();                                        /* swallow the rest while the menu is up */
 }

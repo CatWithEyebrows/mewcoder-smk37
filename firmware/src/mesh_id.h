@@ -135,8 +135,9 @@ static const mesh_id_t MESH_MS[MID_MS_N] = {
 static const mesh_id_t MESH_GL[MID_END - MID_GSWEEP] = {
     GID("SWEEP", F_FILT, -64, 63, 0, G_FILT),             /* (the master's filter until the sections' sweeps, build 4:
                                                            * after the units, so never on what feeds the vocoder) */
-    U8ID("VOC", VOC_LEVEL_N - 1u, voc_level, MI_VLVL), I16ID("HARM", F_PCT, 0, 127, 64, hm_wd),
-    TPID("MS", F_PCT, 0, 127, 100, VOC_TRK, P_LEVEL), OWN("LINE", F_PCT, 0, 127, 100, 0),
+    TPID("VOC", F_PCT, 0, 127, 100, VOC_TRK, P_LEVEL), TPID("HARM", F_PCT, 0, 127, 100, 0, P_LEVEL),   /* (the units'
+                                                           * tracks' levels: the vocoder track 3, the harmoniser 1) */
+    OWN("MS", F_PCT, 0, 127, 100, 0), OWN("LINE", F_PCT, 0, 127, 100, 0),
     U8ID("BYPASS", VOC_MIX_N - 1u, voc_dry, MI_VDRY), U8ID("BRIDGING", VOC_BR_N - 1u, voc_bridge, MI_VBR),
     U8ID("ADDITION", VOC_MIX_N - 1u, voc_hf, MI_VHF), TPID("FX SEND", F_PCT, 0, 127, 0, VOC_TRK, P_DLY),
     I16ID("MIX", F_PCT, 0, 127, 64, hm_wd), I16ID("FEEDBACK", F_PCT, 0, 127, 0, hm_fb),

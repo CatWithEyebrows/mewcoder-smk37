@@ -30,7 +30,9 @@ static uint8_t fb_pin;                             /* (2026-11-12, the owner: "a
 static uint8_t smk_fpos[4], smk_flive;
 #define SMK_FB_STATE 1                             /* (ui_fbank.c: these are here; a test of it alone declares its own) */
 /* the banks: A .. D, and E (HARM) and F (SENDS) while HARMONY is on */
-#if SMK_UAC_IN_PROBE && SMK_HARM_BUILD && SMK_CEM
+#if SMK_MESH_BUILD
+#define FB_N 7u                                 /* (Mewcoder Mesh: A LEVELS .. G SWEEPS, mesh-ui-spec.md §6; ui_fbank.c) */
+#elif SMK_UAC_IN_PROBE && SMK_HARM_BUILD && SMK_CEM
 #define FB_N ((hm_on || hm_want) ? 8u : 5u)     /* (HARMONY: E HARM, F SENDS, G LANE IN; as asked, before the block takes it;
                                                  * RING the last: E, or H with HARMONY, cem-filter-spec.md §5d) */
 #elif SMK_UAC_IN_PROBE && SMK_HARM_BUILD
@@ -1526,7 +1528,8 @@ UI_SMALL static void ui_input(void)
         }
     }
     fb_expire();                                                /* (another screen: it goes) */
-    if (fb_shown()) {                                           /* SELECT (K2, or K6) turns the bank there */
+    if (fb_shown() && !SMK_MESH_BUILD) {                        /* SELECT (K2, or K6) turns the bank there (Mesh:
+                                                                 * K2 is PERFORM's; < > and FADER BANK step the banks) */
         int32_t t = panel_enc(EN_SELECT);
         if (t)
             fb_set(smk_fbank + (t > 0 ? 1u : FB_N - 1u));

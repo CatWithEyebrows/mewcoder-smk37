@@ -262,7 +262,7 @@ static void smk_faders(void)
             int32_t t = clamp(*tv - d->min, 0, 127), p = last[i], q = (int32_t)(v > 127u ? 127u : v);
             last[i] = (uint8_t)v;
             smk_fpos[i] = (uint8_t)q;
-            if (smk_fbank % FB_N == 0u)                   /* (LEVEL: its law, so the pickup compares values) */
+            if (smk_fbank % FB_N == 0u && !SMK_MESH_BUILD)   /* (LEVEL: its law, so the pickup compares values) */
                 p = SMK_LAW((uint32_t)p, i == TRK_DRUM), q = SMK_LAW((uint32_t)q, i == TRK_DRUM);
             if (d->max == d->min) {                       /* (nothing to set: HARMONY's T1 on B, D, F) */
                 if (!SMK_HP_FADER(i, 0, 0))
@@ -281,6 +281,11 @@ static void smk_faders(void)
                 }
             }
         }
+#if SMK_MESH_BUILD
+        mesh_fader(mesh_fb_id(smk_fbank, i), v > 127u ? 127u : v);   /* (Mewcoder Mesh: the bank's Mesh ID) */
+        fb_touch();
+        continue;
+#endif
         switch (FB_KIND(smk_fbank)) {
 #if SMK_CEM
         case FB_RING:                                 /* RING (the last bank): 0 off (cem-filter-spec.md §5d) */
