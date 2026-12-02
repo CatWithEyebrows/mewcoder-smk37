@@ -129,10 +129,12 @@ static int phys_render_draws(const track_t *t, int32_t model)   /* model: the MO
 #if SMK_VOC_LEAN
 /* the vocoder build: an engine left out keeps its number (the stores, the editor protocol), its slot ANALOG's;
  * eng_live turns its number into ANALOG's (0) wherever one comes in, so it is never a track's */
-#if SMK_MESH_BUILD                 /* (Mewcoder Mesh: GRAIN and PHYS out too) */
-static const engine_t *const ENGINES[NENGINES] = {&ENG_ANALOG, &ENG_ANALOG, &ENG_PHASE, &ENG_ANALOG, &ENG_SAMPLE,
-                                                    &ENG_ANALOG, &ENG_ANALOG, &ENG_DRAWBAR, &ENG_ANALOG, &ENG_FM6,
-                                                    &ENG_ANALOG, &ENG_ANALOG, &ENG_SLICE};
+#if SMK_MESH_BUILD                 /* (Mewcoder Mesh: ANALOG alone, the carrier's stand-in until the MS voice, build 4;
+                                    * GRAIN and PHYS not built, PHASE SAMPLE DRAWBAR FM6 SLICE out of the table: their code
+                                    * goes as the editor's bank and the drums do, mesh-fence-inventory.md) */
+static const engine_t *const ENGINES[NENGINES] = {&ENG_ANALOG, &ENG_ANALOG, &ENG_ANALOG, &ENG_ANALOG, &ENG_ANALOG,
+                                                    &ENG_ANALOG, &ENG_ANALOG, &ENG_ANALOG, &ENG_ANALOG, &ENG_ANALOG,
+                                                    &ENG_ANALOG, &ENG_ANALOG, &ENG_ANALOG};
 #else
 static const engine_t *const ENGINES[NENGINES] = {&ENG_ANALOG, &ENG_ANALOG, &ENG_PHASE, &ENG_ANALOG, &ENG_SAMPLE,
                                                     &ENG_ANALOG, &ENG_ANALOG, &ENG_DRAWBAR, &ENG_GRAIN, &ENG_FM6,

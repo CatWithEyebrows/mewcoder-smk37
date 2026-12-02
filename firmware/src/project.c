@@ -1401,7 +1401,7 @@ UI_SMALL static void persist_boot(void)                    /* before settings_in
          * still valid in RAM (a warm reset: an update, UPDATE MODE, a crash) may never have reached
          * flash (a live section stored while playing): marked to be written when quiet */
         uint32_t i;
-        for (i = 0; i < 4u; i++)
+        for (i = 0; i < 4u && !SMK_MESH_BUILD; i++)     /* (Mesh: never a SLOOP project, mesh_store.c) */
             if (!proj_ok(&proj_slot[i])) {
                 proj_fetch(i);
             } else {

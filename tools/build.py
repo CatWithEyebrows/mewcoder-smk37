@@ -386,9 +386,12 @@ def check(img, syms, dis, rt):
     notes.append(f"image {len(img)} B; RAM .data+.bss {bss} B of 98304; {lr_where}; pool {pool} B of {pool_len}")
     if os.environ.get("SMK_MESH_BUILD") == "1":   # Mewcoder Mesh build 1 (hq-insert-build.md §9): the RAM map, the
         objs = {}                                 # largest objects of the pool and of .data + .bss, for §6's sizing
-        for m in re.finditer(r"^[0-9a-f]+ [lgw ]\s*O (\.\S+)\s+([0-9a-f]+) (\S+)$", syms, re.M):
-            sec, size, nm = m.group(1), int(m.group(2), 16), m.group(3)
-            g = "pool" if sec.startswith((".pool", ".lowram")) else "bss" if sec.startswith((".bss", ".sbss", ".data", ".sdata")) else None
+        for m in re.finditer(r"^([0-9a-f]{8}) (.*?)\s(\S+)\s+([0-9a-f]{8})\s+(\S+)\s*$", syms, re.M):
+            if " F " in f" {m.group(2)} " or m.group(3).startswith(".text"):
+                continue                                                         # (functions: not RAM)
+            addr, size, nm = int(m.group(1), 16), int(m.group(4), 16), m.group(5)   # (by address: the pi32v2
+            g = ("pool" if 0x01C20000 <= addr < 0x01C20000 + pool_len else      # objdump's section names did
+                 "bss" if 0x01C08000 <= addr < 0x01C20000 else None)            # not match, 1b's fix)
             if g and size:
                 objs.setdefault(g, []).append((size, nm))
         for g in ("pool", "bss"):
