@@ -58,7 +58,7 @@ static inline int32_t k35_g(int32_t v)
 {
     uint32_t a = (uint32_t)(v < 0 ? -v : v), i = a >> 13, f = a & 8191u;
     if (i >= 2048u)                        /* (past 1 V: y ~ v + 0.75 V, the diodes' drop) */
-        return (int32_t)(((int64_t)(a + 12582912u) << 15) / ((int64_t)a * K35_K1));
+        return (int32_t)((a + 12582912u) / ((a >> 15) * K35_K1));   /* (32-bit: no 64-bit divide in the firmware) */
     return K35_G[i] + (((K35_G[i + 1] - K35_G[i]) * (int32_t)f) >> 13);
 }
 

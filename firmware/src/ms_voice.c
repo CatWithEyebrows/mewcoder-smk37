@@ -119,7 +119,7 @@ static void ms_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vm
     k35_set(&cl, lpc, ms_p(0, MID_LPPEAK) * 258);
     hpon = !type && (hpc > 0 || ms_p(0, MID_HPPEAK));   /* (the HPF fully open: left out, its cost saved) */
     /* VEL > VCA: m->amp carries the velocity in full; 0 takes it out */
-    velsc = vel ? (int32_t)((((int64_t)(127 - ms_p(0, MID_VELVCA)) * 127 + (int64_t)ms_p(0, MID_VELVCA) * vel) << 15) / (127 * vel)) : 32767;
+    velsc = vel ? (((127 - clamp(ms_p(0, MID_VELVCA), 0, 127)) * 127 + clamp(ms_p(0, MID_VELVCA), 0, 127) * vel) << 15) / (127 * vel) : 32767;   /* (32-bit) */
     for (i = 0; i < n; i++) {
         int32_t x = 0, y, a, o1 = 0;
         for (c = 0; c < (uint32_t)uni; c++) {
