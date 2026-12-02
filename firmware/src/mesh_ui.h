@@ -1,7 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Mewcoder Mesh: the shell's entry points (mesh_ui.c), for the kept UI files included before it (felucca.c) */
 #pragma once
-enum { MZ_NONE, MZ_HOME, MZ_MS, MZ_CHORD, MZ_FX };
+enum { MZ_NONE, MZ_HOME, MZ_MS, MZ_CHORD, MZ_FX, MZ_SAVE, MZ_BROWSE };
+#define MESH_NTPL_N 5u                  /* the MS patch templates (mesh_store.c MESH_TPL) */
+#define MESH_NPAT 8u                    /* user MS patches */
+#define MESH_NPRJ 4u                    /* projects */
 static int mesh_shown(void);
 static void mesh_go(uint32_t scr);
 static void mesh_leave(void);                   /* a kept page opened (open_family): the Mesh screen goes */
@@ -18,3 +21,15 @@ static void mesh_leds(void);
 static void mesh_init(void);
 static uint8_t mesh_perf_up(void);               /* PARA held / locked: MS PERFORM over the page */
 static uint32_t mesh_patch_base(void);           /* the open patch's ID base: 0 CARRIER, MID_LINE */
+/* the store (mesh_store.c, after project.c) */
+static void mesh_store_boot(void);
+static void mesh_store_save_now(void);
+static void mesh_proj_save(uint32_t k);
+static void mesh_proj_load(uint32_t k);
+static int mesh_proj_used(uint32_t k);
+static void mesh_proj_new(void);
+static void mesh_pat_name(uint32_t k, char *b);
+static int mesh_pat_used(uint32_t k);
+static void mesh_pat_load(uint32_t k, uint32_t base);
+static void mesh_pat_save(uint32_t slot, uint32_t base);
+static char mz_pname[2][10];

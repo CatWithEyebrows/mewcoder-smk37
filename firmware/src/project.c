@@ -606,6 +606,10 @@ UI_SMALL static void proj_fetch(uint32_t slot)
 static const char *const SEC_NAME[4] = {"A", "B", "C", "D"};   /* (2.7: the slots named as the song's sections) */
 UI_SMALL static void project_save(uint32_t slot)
 {
+#if SMK_MESH_BUILD
+    (void)slot;
+    return;                                        /* (Mesh: never SLOOP's projects) */
+#endif
     project_t *p = &proj_slot[slot & 3u];
 #if FELUCCA_ARRANGER
     if (song.playing || transport_req) { ui_message("STOP BEFORE SAVE"); return; }
@@ -740,8 +744,15 @@ UI_SMALL static int audio_quiet(void)
     return 1;
 }
 
+#if SMK_MESH_BUILD
+static void mesh_store_tick(void);
+#endif
 UI_SMALL static void autosave_tick(void)                /* main loop */
 {
+#if SMK_MESH_BUILD
+    mesh_store_tick();                                  /* (Mesh: its own working project, mesh_store.c) */
+    return;
+#endif
 #if FELUCCA_FLASH
     uint32_t h, now = fm1_ms;
     if (!flash_ok || song.playing || transport_req || rec_wait || ft_on || ui.menu ||
@@ -831,6 +842,9 @@ static void wcal_boot(void)
 }
 static void wcal_save(void)
 {
+#if SMK_MESH_BUILD
+    return;                                        /* (Mesh: in its own settings, mesh_store.c) */
+#endif
     if (memcmp(&wcal, &wcal_saved, sizeof wcal) && st_save(OBJ_WCAL, &wcal, sizeof wcal) == 0)
         wcal_saved = wcal;
 }
@@ -1000,6 +1014,9 @@ static void smkset_boot(void)                      /* after the settings (persis
 }
 static void smkset_save(void)
 {
+#if SMK_MESH_BUILD
+    return;                                        /* (Mesh: in its own settings, mesh_store.c) */
+#endif
     smkset_t s;
     smkset_fill(&s);
     if (memcmp(&s, &smkset_saved, sizeof s) && st_save(OBJ_SMKSET, &s, sizeof s) == 0)
@@ -1295,6 +1312,9 @@ static void vocset_fill(void)                      /* the object as it is now (a
 }
 static void vocset_save(void)
 {
+#if SMK_MESH_BUILD
+    return;                                        /* (Mesh: with its projects, mesh_store.c) */
+#endif
     vocset_fill();
     if (memcmp(&vocset, &vocset_saved, sizeof vocset) && st_save(OBJ_VOCSET, &vocset, sizeof vocset) == 0)
         vocset_saved = vocset;
@@ -1323,9 +1343,11 @@ UI_SMALL static void persist_boot(void)                    /* before settings_in
         return;
     fl_plain_window_init();                        /* flash above 0x93000 (SMK 0x9D000) reads as plaintext through XIP
                                                     * (user sample sets are played from there) */
+#if !SMK_MESH_BUILD                                 /* (Mesh: SLOOP's store is SLOOP's: read, never managed) */
     st_owner_check();                              /* SMK: never parse another ported firmware's store (storage.c) */
 #if BOARD_SMK37
     st_stock_boot();                               /* SMK-37: the stock mapping's marker over our samples: released */
+#endif
 #endif
     {
         uint32_t k;
@@ -1549,6 +1571,9 @@ UI_SMALL static void persist_fill(persist_t *p)              /* the settings as 
 
 UI_SMALL static void settings_save(void)
 {
+#if SMK_MESH_BUILD
+    return;                                        /* (Mesh: in its own settings, mesh_store.c) */
+#endif
 #if FELUCCA_FLASH
     persist_t p;
     if (!flash_ok)

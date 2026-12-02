@@ -443,7 +443,9 @@ UI_SMALL static void felucca_init(void)
     TDRUM->p[P_E0] = DRUM_DEFAULT_KIT;        /* the 808 kit */
     song.sel = 0;
     song.master_q12 = 2048;
+#if !SMK_MESH_BUILD                           /* (Mesh: its own working project, mesh_store_boot below) */
     autosave_resume();                        /* the project as it was left (project.c) */
+#endif
     song.g[G_SYNC] = (int16_t)lights_sync;    /* a setting of the FM-1 (panel.c) */
     song.g[G_MIDI] = (int16_t)lights_mout;
     song.g[G_ROUTE] = (int16_t)lights_min;
@@ -456,7 +458,7 @@ UI_SMALL static void felucca_init(void)
     song.g[G_FXFADE] = fxfade;                        /* (2.7.2) GLO > MASTER 2: the punch-in FX fade */                    /* (2.7) GLO > MIDI 3: FX CH */   /* settings of the FM-1) */
     layers_init();                            /* the panel's layer buttons for the keys (ui_layers.c) */
 #if SMK_MESH_BUILD
-    mesh_init();                              /* Mewcoder Mesh: HOME, the Mesh IDs' own values (mesh_ui.c) */
+    mesh_store_boot();                        /* Mewcoder Mesh: HOME, its settings, patches, working project (mesh_store.c) */
 #endif
     go_home();
     ui.force = 1;

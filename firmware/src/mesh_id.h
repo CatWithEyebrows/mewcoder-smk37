@@ -61,7 +61,8 @@ enum {
 };
 #define MESH_NV 256u
 
-static int16_t mesh_v[MESH_NV];                            /* MK_OWN values (the project keeps them: part 2) */
+static int16_t mesh_v[MESH_NV] __attribute__((section(".pool")));   /* MK_OWN values (the project keeps them; the pool:
+                                                           * .data + .bss is full; set at boot, mesh_store_boot) */
 static uint8_t mesh_perf[4] = {MID_LPCUT, MID_LPPEAK, MID_LPMG, MID_GSWEEP};   /* PERFORM K1-K4 (§4.1) */
 
 typedef struct {

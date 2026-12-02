@@ -23,10 +23,21 @@ static struct {
     uint8_t pdn;                 /* HOME's bottom pad held (1 + its index), its punch / BEAT REPEAT acting */
     uint8_t pused, poct;         /* .. BEAT REPEAT: 2 off at the press, 3 on; OCT used while it was held (a hold) */
     uint32_t pt0;
+    uint8_t sv_row, sv_prj, sv_pat, sv_pos;         /* the SAVE page: the row last turned (0 project, 1 patch, 2 name),
+                                                     * the slots, the name's cursor */
+    uint8_t arm;                                    /* an overwrite / a load armed: OCT+ again (1 + what) */
+    uint32_t arm_ms;
+    uint8_t br_sel, br_scr, br_on;                  /* the browser: the entry, the screen under it, open */
+    uint8_t bt_dn;
+    uint32_t bt_t0;
+    int16_t br_keep[MID_MS_N];                      /* the open patch as it was (OCT- puts it back) */
+    char br_kname[10];
     uint8_t fam;                 /* .. and that page's family */
     uint32_t sig;
     char msg[24];
-} mz;
+} mz __attribute__((section(".pool")));   /* (the pool: not cleared at boot, mesh_init clears it) */
+static void mz_br_turn(int32_t s);
+static void mz_save_knob(uint32_t k, int32_t s);
 static uint8_t mz_perf_ms[8] = {MID_LPCUT, MID_LPPEAK, MID_HPCUT, MID_HPPEAK, MID_LPEG, MID_LPMG, MID_DETUNE, MID_PORTA};
 
 static const char *const LANE_N[4] = {"VOC", "HARM", "MS", "PERFORM"};
@@ -161,6 +172,8 @@ static uint32_t mz_knob_id(uint32_t k)
     case MZ_MS: return (mz.line ? MID_LINE : 0u) + (mz.msp % MID_PAGES_N) * 8u + k;
     case MZ_CHORD: return k < 7u ? MID_CHORD + (k - 4u) : 0xFFu;
     case MZ_FX: return MID_RSIZE + (k - 4u);
+    case MZ_SAVE:
+    case MZ_BROWSE: return 0xFFu;
     default: return 0xFFu;
     }
 }
@@ -186,6 +199,22 @@ static void mesh_knobs(void)
 {
     uint32_t k;
     smk_master_hold = 1;
+    if (!mz.perf && (mz.scr == MZ_SAVE || mz.scr == MZ_BROWSE)) {
+        for (k = 0; k < 8u; k++) {
+            int32_t s = vp_knob(k);
+            if (!s)
+                continue;
+            if (mz.scr == MZ_BROWSE && k == 3u)
+                mz_br_turn(s);
+            else if (mz.scr == MZ_SAVE && k >= 4u)
+                mz_save_knob(k, s);
+            else if (mz.scr == MZ_SAVE)
+                mesh_turn(mesh_perf[k], EN_K1 + k, s);        /* (K1-K4: PERFORM, as every page) */
+            mz.hot = (uint8_t)k, mz.hot_t = 40;
+        }
+        enc_hold |= (1u << NE) - 1u;
+        return;
+    }
     for (k = 0; k < 8u; k++) {
         int32_t s = vp_knob(k);
         uint32_t id = mz_knob_id(k);
@@ -307,6 +336,135 @@ static void mz_pad(uint32_t p)
     }
 }
 
+/* ------------------------------------------------------------------ SAVE (BT) and the browser (KNOB BANK) --- */
+/* SAVE (§8): K5 the project slot (1 .. 4, NEW), K6 the user patch slot (1 .. 8) for the open patch, K7 / K8 its name
+ * (the cursor, the letter); OCT+ does the row last turned (a used slot: OCT+ again within 3 s) */
+static const char MZ_CHARS[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+/";
+static void mz_save_knob(uint32_t k, int32_t s)
+{
+    int32_t d = s > 0 ? 1 : -1;
+    char *nm = mz_pname[mz.line ? 1 : 0];
+    mz.arm = 0;
+    if (k == 4u)
+        mz.sv_row = 0, mz.sv_prj = (uint8_t)clamp((int32_t)mz.sv_prj + d, 0, (int32_t)MESH_NPRJ);
+    else if (k == 5u)
+        mz.sv_row = 1, mz.sv_pat = (uint8_t)clamp((int32_t)mz.sv_pat + d, 0, (int32_t)MESH_NPAT - 1);
+    else if (k == 6u)
+        mz.sv_row = 2, mz.sv_pos = (uint8_t)clamp((int32_t)mz.sv_pos + d, 0, 8);
+    else if (k == 7u) {
+        uint32_t n = sizeof MZ_CHARS - 1u, c = 0, i;
+        mz.sv_row = 2;
+        for (i = 0; i < str_len(nm); i++)
+            ;
+        while (i <= mz.sv_pos && i < 9u)
+            nm[i++] = ' ', nm[i] = 0;                       /* (the name long enough to reach the cursor) */
+        for (c = 0; c < n && MZ_CHARS[c] != nm[mz.sv_pos]; c++)
+            ;
+        nm[mz.sv_pos] = MZ_CHARS[(c + n + (uint32_t)d) % n];
+        for (i = str_len(nm); i > 0u && nm[i - 1u] == ' '; i--)
+            nm[i - 1u] = 0;                                 /* (no trailing spaces) */
+    }
+}
+static void mz_save_oct(int ok)
+{
+    if (!ok) {
+        mesh_go(MZ_HOME);                                   /* (OCT-: the page closes) */
+        return;
+    }
+    if (mz.sv_row == 0u && mz.sv_prj >= MESH_NPRJ) {
+        if (mz.arm != 3u) {
+            mz.arm = 3, mz.arm_ms = fm1_ms;
+            mz_say("NEW PROJECT?", "OCT+");
+            return;
+        }
+        mz.arm = 0;
+        mesh_proj_new();
+    } else if (mz.sv_row == 0u) {
+        if (mesh_proj_used(mz.sv_prj) && mz.arm != 1u) {
+            mz.arm = 1, mz.arm_ms = fm1_ms;
+            mz_say("OVERWRITE?", "OCT+");
+            return;
+        }
+        mz.arm = 0;
+        mesh_proj_save(mz.sv_prj);
+    } else if (mz.sv_row == 1u) {
+        if (mesh_pat_used(MESH_NTPL_N + mz.sv_pat) && mz.arm != 2u) {
+            mz.arm = 2, mz.arm_ms = fm1_ms;
+            mz_say("OVERWRITE?", "OCT+");
+            return;
+        }
+        mz.arm = 0;
+        mesh_pat_save(mz.sv_pat, mz.line ? MID_LINE : 0u);
+    }
+}
+/* the browser (§8): K4 turns the list (the templates, the user patches, the projects); a patch plays at once on the
+ * open patch (CARRIER / LINE) from a kept copy; OCT+ or a pad keeps it, OCT- puts the patch back; a project loads on OCT+
+ * (again, to confirm). The list: patches 0 .. MESH_NTPL_N + MESH_NPAT - 1, then the projects */
+#define MZ_BR_N (MESH_NTPL_N + MESH_NPAT + MESH_NPRJ)
+static uint32_t mz_base(void) { return mz.line ? MID_LINE : 0u; }
+static void mz_br_restore(void)
+{
+    uint32_t i;
+    for (i = 0; i < MID_MS_N; i++)
+        mesh_set(mz_base() + i, mz.br_keep[i]);
+    str_cpy(mz_pname[mz.line ? 1 : 0], mz.br_kname, 10);
+}
+static void mz_br_open(void)
+{
+    uint32_t i;
+    for (i = 0; i < MID_MS_N; i++)
+        mz.br_keep[i] = (int16_t)mesh_get(mz_base() + i);
+    str_cpy(mz.br_kname, mz_pname[mz.line ? 1 : 0], 10);
+    mz.br_scr = mz.scr != MZ_NONE && mz.scr != MZ_BROWSE ? mz.scr : MZ_HOME;
+    mz.br_on = 1, mz.arm = 0;
+    mesh_go(MZ_BROWSE);
+}
+static void mz_br_close(int keep)
+{
+    if (!keep)
+        mz_br_restore();
+    mz.br_on = 0, mz.arm = 0;
+    mesh_go(mz.br_scr ? mz.br_scr : MZ_HOME);
+    if (keep)
+        mz_say("KEPT", mz_pname[mz.line ? 1 : 0]);
+}
+static void mz_br_turn(int32_t s)
+{
+    int32_t n = (int32_t)MZ_BR_N, i = ((int32_t)mz.br_sel + (s > 0 ? 1 : -1) + n) % n;
+    mz.br_sel = (uint8_t)i, mz.arm = 0;
+    if ((uint32_t)i < MESH_NTPL_N + MESH_NPAT && mesh_pat_used((uint32_t)i))
+        mesh_pat_load((uint32_t)i, mz_base());             /* (it plays now: the kept copy waits) */
+    else
+        mz_br_restore();
+}
+static void mz_br_oct(int ok)
+{
+    uint32_t i = mz.br_sel;
+    if (!ok) {
+        mz_br_close(0);
+        return;
+    }
+    if (i < MESH_NTPL_N + MESH_NPAT) {
+        if (mesh_pat_used(i))
+            mz_br_close(1);
+        return;
+    }
+    i -= MESH_NTPL_N + MESH_NPAT;
+    if (!mesh_proj_used(i)) {
+        mz_say("EMPTY", 0);
+        return;
+    }
+    if (mz.arm != 4u) {
+        mz.arm = 4, mz.arm_ms = fm1_ms;
+        mz_say("LOAD PROJECT?", "OCT+");
+        return;
+    }
+    mz_br_restore();                                        /* (the open patch as it was: the project brings its own) */
+    mz.br_on = 0, mz.arm = 0;
+    mesh_proj_load(i);
+    mesh_go(MZ_HOME);
+}
+
 /* the buttons the shell owns (ui_input.c, under SMK_MESH_BUILD, before the kept code sees them) */
 static void mesh_buttons(uint32_t *pressed, uint32_t *home)
 {
@@ -371,16 +529,47 @@ static void mesh_buttons(uint32_t *pressed, uint32_t *home)
         *pressed &= ~(1u << panel.btn[B_ENV]);
         mesh_go(mz.scr == MZ_CHORD ? MZ_HOME : MZ_CHORD);
     }
-    /* BT tapped: the SAVE page (the store's, part 2 of 1b) */
-    if ((*pressed >> panel.btn[B_SAVE]) & 1u) {
-        *pressed &= ~(1u << panel.btn[B_SAVE]);
-        ui_message("SAVE: NEXT BUILD");
+    /* BT: tapped the SAVE page (again: closed); held on, the project saved (§3) */
+    {
+        uint32_t bb = 1u << panel.btn[B_SAVE], bd = (fm1_in.buttons & bb) != 0u;
+        if (*pressed & bb) {
+            *pressed &= ~bb;
+            mz.bt_dn = 1, mz.bt_t0 = fm1_ms;
+        }
+        if (mz.bt_dn == 1u && bd && fm1_ms - mz.bt_t0 >= 700u) {
+            mz.bt_dn = 2;
+            mesh_store_save_now();
+        }
+        if (mz.bt_dn && !bd) {
+            if (mz.bt_dn == 1u && !ui.menu) {
+                if (mz.br_on)
+                    mz_br_close(0);
+                mesh_go(mz.scr == MZ_SAVE ? MZ_HOME : MZ_SAVE);
+            }
+            mz.bt_dn = 0;
+        }
     }
-    /* KNOB BANK: the patch browser (the store's, part 2 of 1b) */
+    /* KNOB BANK: the browser, latched; again closes it (the patch as it was) */
     if (*pressed & 1u << SMK_BTN_KNOB_BANK) {
         *pressed &= ~(1u << SMK_BTN_KNOB_BANK);
-        ui_message("BROWSER: NEXT BUILD");
+        if (mz.br_on)
+            mz_br_close(0);
+        else if (!ui.menu)
+            mz_br_open();
     }
+    /* OCT- / OCT+ on the SAVE page and in the browser: theirs */
+    if (mesh_shown() && (mz.scr == MZ_SAVE || mz.scr == MZ_BROWSE)) {
+        uint32_t ob = 1u << panel.btn[B_OCTDN], ub = 1u << panel.btn[B_OCTUP];
+        if (*pressed & (ob | ub)) {
+            if (mz.scr == MZ_SAVE)
+                mz_save_oct((*pressed & ub) != 0u);
+            else
+                mz_br_oct((*pressed & ub) != 0u);
+            *pressed &= ~(ob | ub);
+        }
+    }
+    if (mz.arm && fm1_ms - mz.arm_ms > 3000u)
+        mz.arm = 0;
     if (mesh_shown() && (*pressed & lr)) {              /* < >: the MS pages; on HOME the lanes */
         int32_t d = (*pressed >> SMK_BTN_RIGHT) & 1u ? 1 : -1;
         *pressed &= ~lr;
@@ -401,13 +590,17 @@ static void mesh_buttons(uint32_t *pressed, uint32_t *home)
 static void mesh_pads(uint32_t h)
 {
     uint32_t p;
+    if (h && mesh_shown() && mz.scr == MZ_BROWSE && !mz.perf) {
+        mz_br_oct(1);                                       /* (a pad confirms, as OCT+) */
+        return;
+    }
     if (!mesh_shown() || mz.scr != MZ_HOME || mz.perf)
         return;
     for (p = 0; p < 16u; p++)
         if ((h >> p) & 1u)
             mz_pad(p);
 }
-static int mesh_pads_taken(void) { return mesh_shown() && mz.scr == MZ_HOME && !mz.perf; }
+static int mesh_pads_taken(void) { return mesh_shown() && (mz.scr == MZ_HOME || mz.scr == MZ_BROWSE) && !mz.perf; }
 
 /* ------------------------------------------------------------------ lights --- */
 static const uint8_t LANE_RGB[4][3] = {{255, 150, 30}, {30, 204, 112}, {40, 124, 255}, {255, 60, 140}};
@@ -536,12 +729,77 @@ static void mz_page_paint(const char *t)
     cv_text(4, 40, &FONT_L, t, TE_COL[3]);
     mz_strip(160);
 }
+static void mz_row(int32_t y, uint16_t c, const char *l, const char *v, int on)
+{
+    cv_rect(0, y, 240, 30, on ? TE_G2 : TE_G1);
+    cv_rect(0, y, 4, 30, c);
+    cv_text(10, y + 7, &FONT_S, l, on ? C_WHITE : TE_G4);
+    cv_text(236 - text_w(&FONT_S, v), y + 7, &FONT_S, v, on ? C_WHITE : TE_G4);
+}
+static void mz_save_paint(void)
+{
+    char v[24], nm[12];
+    mz_head("SAVE", mz.line ? "LINE" : "CARRIER");
+    if (mz.sv_prj >= MESH_NPRJ)
+        str_cpy(v, "NEW", sizeof v);
+    else {
+        str_cpy(v, "PROJECT 1", sizeof v);
+        v[8] = (char)('1' + mz.sv_prj);
+        if (mesh_proj_used(mz.sv_prj))
+            str_cpy(v + str_len(v), " (USED)", sizeof v - str_len(v));
+    }
+    mz_row(28, TE_COL[0], "K5 PROJECT", v, mz.sv_row == 0u);
+    mesh_pat_name(MESH_NTPL_N + mz.sv_pat, nm);
+    str_cpy(v, "USER 1  ", sizeof v);
+    v[5] = (char)('1' + mz.sv_pat);
+    str_cpy(v + str_len(v), mesh_pat_used(MESH_NTPL_N + mz.sv_pat) ? nm : "-", sizeof v - str_len(v));
+    mz_row(62, TE_COL[1], "K6 PATCH", v, mz.sv_row == 1u);
+    str_cpy(nm, mz_pname[mz.line ? 1 : 0], sizeof nm);
+    mz_row(96, TE_COL[2], "K7 K8 NAME", nm[0] ? nm : "-", mz.sv_row == 2u);
+    if (mz.sv_row == 2u) {
+        int32_t x = 236 - text_w(&FONT_S, nm[0] ? nm : "-"), i;
+        for (i = 0; i < (int32_t)mz.sv_pos && nm[i]; i++) {
+            char c1[2] = {nm[i], 0};
+            x += text_w(&FONT_S, c1);
+        }
+        cv_rect(x, 122, 8, 2, C_WHITE);
+    }
+    cv_text(4, 134, &FONT_S, "OCT+ SAVE   OCT- CLOSE", TE_G3);
+    mz_strip(160);
+}
+static void mz_br_paint(void)
+{
+    uint32_t r;
+    mz_head("BROWSER", mz.line ? "TO LINE" : "TO CARRIER");
+    for (r = 0; r < 5u; r++) {
+        int32_t i = (int32_t)mz.br_sel - 2 + (int32_t)r, n = (int32_t)MZ_BR_N;
+        uint32_t e = (uint32_t)((i % n + n) % n);
+        char b[16];
+        uint16_t c;
+        if (e < MESH_NTPL_N + MESH_NPAT) {
+            mesh_pat_name(e, b);
+            c = e < MESH_NTPL_N ? TE_COL[2] : TE_COL[1];
+        } else {
+            str_cpy(b, "PROJECT 1", sizeof b);
+            b[8] = (char)('1' + e - MESH_NTPL_N - MESH_NPAT);
+            if (!mesh_proj_used(e - MESH_NTPL_N - MESH_NPAT))
+                str_cpy(b + str_len(b), " -", sizeof b - str_len(b));
+            c = TE_COL[3];
+        }
+        mz_row(24 + (int32_t)r * 32, c, b, e < MESH_NTPL_N ? "TEMPLATE" : e < MESH_NTPL_N + MESH_NPAT ? "PATCH" : "PROJECT",
+               r == 2u);
+    }
+    cv_text(4, 190, &FONT_S, "K4 TURNS   OCT+ / PAD KEEP", TE_G3);
+    cv_text(4, 210, &FONT_S, "OCT- BACK  KNOB BANK CLOSE", TE_G3);
+}
 static uint32_t mz_sig(void)
 {
     uint32_t k, s = mz.scr * 7u + mz.lane * 131u + mz.msp * 1009u + mz.line * 7919u + mz.perf * 104729u +
                     mz.para_lock * 15485863u + (uint32_t)mz.msg_t * 2654435u + (uint32_t)ui.msg_t * 3u +
                     (uint32_t)(mz.hot_t ? mz.hot + 1u : 0u) * 32452843u + song.playing * 49979687u +
-                    (uint32_t)song.g[G_BPM] * 86028121u + hm_on * 15486719u + voc_mode * 32452867u + punch.hold * 7u;
+                    (uint32_t)song.g[G_BPM] * 86028121u + hm_on * 15486719u + voc_mode * 32452867u + punch.hold * 7u +
+                    mz.sv_row * 11u + mz.sv_prj * 13u + mz.sv_pat * 17u + mz.sv_pos * 19u + mz.br_sel * 23u +
+                    mz.arm * 29u + str_hash(0, mz_pname[0]) + str_hash(0, mz_pname[1]) * 3u;
     for (k = 0; k < 8u; k++) {
         uint32_t id = mz_knob_id(k);
         s = s * 31u + (uint32_t)(id == 0xFFu ? 0 : mesh_get(id)) + id;
@@ -581,6 +839,10 @@ static void mesh_draw(void)
             mz_home_paint();
         else if (mz.scr == MZ_MS)
             mz_ms_paint();
+        else if (mz.scr == MZ_SAVE)
+            mz_save_paint();
+        else if (mz.scr == MZ_BROWSE)
+            mz_br_paint();
         else if (mz.scr == MZ_CHORD)
             mz_page_paint("CHORD");
         else
@@ -600,6 +862,8 @@ static int mesh_left(void)
 }
 static void mesh_init(void)
 {
+    memset(&mz, 0, sizeof mz);
+    memset(mesh_v, 0, sizeof mesh_v);
     mesh_defaults();
     mz.scr = MZ_HOME;
     mz.prev = MZ_HOME;

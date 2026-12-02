@@ -131,8 +131,8 @@ static int fb_ring_ok(uint32_t i)
 #if SMK_MESH_BUILD
 static const param_desc_t *fb_param(uint32_t b, uint32_t i, int16_t **vp)
 {
-    static int16_t pos[4];
-    static param_desc_t d[4];
+    static int16_t pos[4] __attribute__((section(".pool")));   /* (.data + .bss is full: the pool) */
+    static param_desc_t d[4] __attribute__((section(".pool")));
     uint32_t id = mesh_fb_id(b, i);
     const mesh_id_t *m = mesh_id(id);
     pos[i & 3u] = (int16_t)mesh_pos(id);

@@ -32,7 +32,14 @@ enum { OBJ_SETTINGS, OBJ_PROJECT0, OBJ_UPRESET0 = OBJ_PROJECT0 + 4, OBJ_AUTOSAVE
 #if SMK_UAC_IN_PROBE
 #define OBJ_VOCSET (OBJ_COUNT + 3)             /* the vocoder build: AUDIO IN, the vocoder's settings, now and each project's
                                                 * (project.c vocset_*), 0xB7000 / 0xB8000 */
+#if SMK_MESH_BUILD
+#define OBJ_MSET (OBJ_COUNT + 4)               /* Mewcoder Mesh's own (mesh_store.c): its settings and patches, */
+#define OBJ_MWORK (OBJ_COUNT + 5)              /* its working project, */
+#define OBJ_MPROJ0 (OBJ_COUNT + 6)             /* its 4 projects */
+#define ST_NOBJ (OBJ_COUNT + 10)
+#else
 #define ST_NOBJ (OBJ_COUNT + 4)
+#endif
 #else
 #define ST_NOBJ (OBJ_COUNT + 3)
 #endif
@@ -84,6 +91,14 @@ UI_SMALL static uint32_t st_sector(uint32_t obj, uint32_t copy)  /* flash offset
     static const uint8_t ORDER[OBJ_COUNT] = {
         [OBJ_PROJECT0] = 0, [OBJ_PROJECT0 + 1] = 1, [OBJ_PROJECT0 + 2] = 2, [OBJ_PROJECT0 + 3] = 3,
         [OBJ_UPRESET0] = 4, [OBJ_UPRESET0 + 1] = 5, [OBJ_AUTOSAVE] = 6, [OBJ_FM6BANK] = 7, [OBJ_SETTINGS] = 8};
+#if SMK_MESH_BUILD
+    if (obj >= OBJ_MPROJ0)                       /* Mesh (fm1_flash_map.h FL_MESH_*): projects 0xEB000 .. 0xF2FFF */
+        return FL_MESH_B_LO + ((obj - OBJ_MPROJ0) * 2u + (copy & 1u)) * ST_SECTOR;
+    if (obj == OBJ_MWORK)                        /* .. the working project 0xF3000 / 0xFE000 */
+        return copy & 1u ? FL_MESH_C_LO : FL_MESH_B_HI - ST_SECTOR;
+    if (obj == OBJ_MSET)                         /* .. the settings 0xB9000 / 0xBA000 */
+        return FL_MESH_A_LO + (copy & 1u) * ST_SECTOR;
+#endif
     if (obj >= OBJ_WCAL)                         /* (OBJ_WCAL, OBJ_DAW, OBJ_SMKSET, OBJ_VOCSET) */
         return ST_OWNER_OFF + (2u + 2u * (obj - OBJ_WCAL) + (copy & 1u)) * ST_SECTOR;
     return ST_SMK_BASE + (ORDER[obj % OBJ_COUNT] * 2u + (copy & 1u)) * ST_SECTOR;

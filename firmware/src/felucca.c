@@ -208,6 +208,9 @@ static int st_prog(uint32_t off, const void *src, uint32_t n)
 #endif
 #include "upreset.c"          /* user presets (read in the XIP window; the host test keeps a RAM mirror) */
 #include "project.c"
+#if SMK_MESH_BUILD
+#include "mesh_store.c"         /* Mewcoder Mesh: its own store (mesh-ui-spec.md §8) */
+#endif
 #if FELUCCA_OTA
 static uint8_t recovery_active;
 #if BOARD_SMK37
