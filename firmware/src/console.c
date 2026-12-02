@@ -214,12 +214,21 @@ static void con_status(void)
     con_kv("voices_given_up", (int32_t)voice_kills);
     con_kv("track", (int32_t)song.sel + 1);
     con_kv("batt_raw", song.batt_raw);
+#if SMK_MESH_BUILD
+    if (voc_trk_name(TSEL)) {                             /* (Mesh: the unit, not the track's stored SLOOP sound) */
+        con_puts("engine ");
+        con_puts(voc_trk_name(TSEL));
+        con_puts("\r\npreset -\r\n");
+    } else
+#endif
+    {
     con_puts("engine ");
     con_puts(e->name);
     con_puts("\r\n");
     con_puts("preset ");
     con_puts(TSEL->preset < e->npresets ? e->presets[TSEL->preset].name : "-");
     con_puts("\r\n");
+    }
     con_kv("bpm", song.g[G_BPM]);
     con_kv("playing", song.playing);
     con_kv("boots", (int32_t)felucca_dbg.boots);

@@ -86,8 +86,9 @@ static const char *const NM_VCA[] = {"KEYS", "TRIG", "DRONE"};
 static const char *const NM_ONOFF2[] = {"OFF", "ON"};
 static const char *const NM_CHAIN[] = {"CHAIN", "PARALLEL"};
 static const char *const NM_ORDER[] = {"VOC>HARM", "HARM>VOC"};
-static const char *const NM_LOOPL[] = {"1/32", "1/16", "1/8", "1/4", "1/2", "1BAR"};
-static const char *const NM_GRID[] = {"1/4", "1/8", "1/16", "1/32", "1/4T", "1/8T", "1/16T", "1/32T"};
+static const char *const NM_LOOPL[] = {"LOOP 32", "LOOP 16", "LOOP 8", "LOOP 4"};   /* (the punch loops there are) */
+static const char *const NM_GRID[] = {"1/4", "1/4T", "1/8", "1/8T", "1/16", "1/16T", "1/32", "1/32T", "1/64"};   /* (BEAT
+                                                           * REPEAT's GRID: smk_brep.h BR_GRIDN) */
 static const char *const NM_GPAT[] = {"1", "2", "3", "4", "5", "6", "7", "8"};
 
 #define MD(l, f, lo, hi, df, n) {l, f, lo, hi, df, n, 0}
@@ -153,7 +154,7 @@ static const mesh_id_t MESH_GL[MID_END - MID_GSWEEP] = {
     OWN("MOTION", F_INT, 1, 16, 4, 0), OWN("UNDO", F_INT, 0, 1, 0, 0),
     OWN("VOC", F_ENUM, 0, 1, 1, NM_ONOFF2), OWN("HARM", F_ENUM, 0, 1, 0, NM_ONOFF2),
     OWN("MODE", F_ENUM, 0, 1, 0, NM_CHAIN), OWN("ORDER", F_ENUM, 0, 1, 0, NM_ORDER),
-    OWN("LOOP", F_ENUM, 0, 5, 3, NM_LOOPL), OWN("GRID", F_ENUM, 0, 7, 2, NM_GRID),
+    OWN("LOOP", F_ENUM, 0, 3, 3, NM_LOOPL), OWN("GRID", F_ENUM, 0, 8, 4, NM_GRID),
     GID("REV SIZE", F_PCT, 0, 127, 64, G_RSIZE), GID("REV DAMP", F_PCT, 0, 127, 64, G_RDAMP),
     GID("DLY TIME", F_PCT, 0, 127, 64, G_DTIME), GID("FEEDBACK", F_PCT, 0, 127, 40, G_DFDBK),
     GID("DLY MIX", F_PCT, 0, 127, 64, G_DMIX), I16ID("PITCH", F_BIPCT, -64, 63, 0, hm_pitch),

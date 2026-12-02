@@ -20,6 +20,9 @@ static struct {
     uint8_t hot, hot_t;          /* the knob turned last (0 .. 7), frames it stays lit */
     uint8_t msg_t, shown;
     uint8_t prev;                /* the Mesh screen a kept page was opened from */
+    uint8_t pdn;                 /* HOME's bottom pad held (1 + its index), its punch / BEAT REPEAT acting */
+    uint8_t pused, poct;         /* .. BEAT REPEAT: 2 off at the press, 3 on; OCT used while it was held (a hold) */
+    uint32_t pt0;
     uint8_t fam;                 /* .. and that page's family */
     uint32_t sig;
     char msg[24];
@@ -202,6 +205,68 @@ static void mesh_knobs(void)
     enc_hold |= (1u << NE) - 1u;
 }
 
+/* HOME's bottom row (§4.1): LOOP STUTTER REVERSE STOP HALF GATE BEAT REPEAT FREEZE. The punch-ins while held (as the
+ * punch page's pads: punch.req); LOOP at its length (held + OCT- / OCT+ steps it); BEAT REPEAT on the units' tracks:
+ * tapped latches, held springs back (held + OCT- / OCT+: its GRID); FREEZE the punch-in's (the vocoder's held vowel
+ * comes with its build) */
+static const uint8_t MZ_LOOPFX[4] = {PX_LOOP32, PX_LOOP16, PX_LOOP8, PX_LOOP4};
+static const uint8_t MZ_BOTFX[8] = {0, PX_STUT, PX_REV, PX_STOP, PX_HALF, PX_GATE, 0, PX_FREEZE};
+#define MZ_BR (1u << 0 | 1u << VOC_TRK)            /* (BEAT REPEAT: track 1, the harmoniser's; track 3, the carrier's) */
+static int32_t mz_botfx(uint32_t b) { return b == 0u ? MZ_LOOPFX[mesh_v[MID_LOOPLEN] & 3] : b == 6u ? -1 : MZ_BOTFX[b & 7u]; }
+static void mz_br(int on)
+{
+    uint32_t k;
+    for (k = 0; k < NTRK; k++)
+        if ((MZ_BR >> k) & 1u)
+            br_toggle(k, on);
+}
+static void mz_bottom_down(uint32_t b)
+{
+    int32_t fx = mz_botfx(b);
+    mz.pdn = (uint8_t)(b + 1u), mz.pused = 0, mz.poct = 0, mz.pt0 = fm1_ms;
+    if (fx >= 0) {
+        punch.req = (int8_t)fx;
+        punch.keybit = 0;
+    } else if (!(br_on & MZ_BR)) {
+        mz_br(1);                                       /* (on at once; a tap leaves it latched) */
+        mz.pused = 2;                                   /* (2: it was off: a hold lets it go) */
+    } else {
+        mz.pused = 3;                                   /* (3: it was on: a tap turns it off) */
+    }
+}
+static void mz_bottom_up(void)
+{
+    uint32_t b = mz.pdn - 1u;
+    int32_t fx = mz_botfx(b);
+    if (fx >= 0) {
+        if (punch.req == (int8_t)fx && !punch.keybit)
+            punch.req = -1;
+    } else {
+        int held = fm1_ms - mz.pt0 >= 400u || mz.poct;
+        if ((mz.pused == 2u && held) || (mz.pused == 3u && !held))
+            mz_br(0);
+    }
+    mz.pdn = 0;
+}
+static void mz_bottom_oct(int32_t d)               /* a bottom pad held + OCT- / OCT+ */
+{
+    uint32_t b = mz.pdn - 1u, k;
+    char v[16];
+    if (b == 0u) {
+        mesh_set(MID_LOOPLEN, mesh_v[MID_LOOPLEN] + d);
+        punch.req = (int8_t)mz_botfx(0);
+        mesh_text(MID_LOOPLEN, v, sizeof v);
+        mz_say(v, 0);
+    } else if (b == 6u) {
+        mesh_set(MID_BRGRID, mesh_v[MID_BRGRID] + d);
+        for (k = 0; k < NTRK; k++)
+            if ((MZ_BR >> k) & 1u)
+                br_s[k][BR_GRID] = (uint8_t)mesh_v[MID_BRGRID];
+        mesh_text(MID_BRGRID, v, sizeof v);
+        mz_say("GRID", v);
+    }
+    mz.poct = 1;                                    /* (OCT used: a hold, whatever it began as) */
+}
 /* HOME's pads (reading order: 0..7 the top row, 8..15 the bottom) */
 static void mz_pad(uint32_t p)
 {
@@ -237,7 +302,7 @@ static void mz_pad(uint32_t p)
         mz_say(mesh_v[MID_ORDER] ? "HARM > VOC" : "VOC > HARM", mz_both() ? "(BUILD 2)" : 0);
         return;
     default:
-        mz_say("PUNCH PADS:", "FX HELD");                   /* (the bottom row: the punch page's, this build) */
+        mz_bottom_down(p - 8u);
         return;
     }
 }
@@ -278,6 +343,16 @@ static void mesh_buttons(uint32_t *pressed, uint32_t *home)
     if (mz.para_lock && (*pressed & ~(1u << panel.btn[B_PLAY] | 1u << panel.btn[B_REC] | pb))) {
         mz.para_lock = 0, mz.perf = 0, mz.shown = 0;     /* (any other button lets it go, as the layers) */
         ui.force = 1;
+    }
+    /* HOME's bottom pad held: let go, or OCT- / OCT+ steps its length / grid */
+    if (mz.pdn) {
+        uint32_t ob = 1u << panel.btn[B_OCTDN], ub = 1u << panel.btn[B_OCTUP];
+        if (*pressed & (ob | ub)) {
+            mz_bottom_oct((*pressed & ub) ? 1 : -1);
+            *pressed &= ~(ob | ub);
+        }
+        if (!((smk_pick_down >> (8u + mz.pdn - 1u)) & 1u) || !mesh_pads_taken())
+            mz_bottom_up();
     }
     /* PATCH tapped: HOME; on HOME, the selected lane's pages (held: the menu, kept) */
     if (*home == BT_TAP && !ui.menu) {
@@ -350,8 +425,14 @@ static void mesh_leds(void)
         const uint8_t *c = LANE_RGB[mz_at(0)];
         padled_set(7, c[0] >> 1, c[1] >> 1, c[2] >> 1);
     }
-    for (p = 8; p < 16u; p++)
-        padled_set(p, 12, 12, 12);
+    {   /* the bottom row: the loops orange, tape cyan, rhythm green, BEAT REPEAT yellow, FREEZE violet; held / on full */
+        static const uint8_t BC[8][3] = {{255, 110, 0}, {0, 190, 255}, {0, 190, 255}, {0, 190, 255}, {0, 190, 255},
+                                         {40, 220, 60}, {255, 220, 40}, {190, 60, 255}};
+        for (p = 8; p < 16u; p++) {
+            uint32_t b = p - 8u, on = mz.pdn == b + 1u || (b == 6u && (br_on & MZ_BR)), sh = on ? 0u : 3u;
+            padled_set(p, (uint8_t)(BC[b][0] >> sh), (uint8_t)(BC[b][1] >> sh), (uint8_t)(BC[b][2] >> sh));
+        }
+    }
 }
 
 /* ------------------------------------------------------------------ screen --- */
