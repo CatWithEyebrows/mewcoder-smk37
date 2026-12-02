@@ -246,7 +246,11 @@ static uint32_t trk_nvoice(const track_t *t)
     if (VOC_TRK_AUDIO(t))
         return NPOLY;                                   /* the carrier: not the engine's cap */
 #endif
+#if SMK_MESH_BUILD
+    c = ENGINES[t->engine]->poly;                       /* (Mewcoder Mesh: no PHYS) */
+#else
     c = ENGINES[t->engine] == &ENG_PHYS ? phys_poly(t) : ENGINES[t->engine]->poly;   /* (PHYS: by MODEL) */
+#endif
     return c && c < NPOLY ? c : NPOLY;
 }
 

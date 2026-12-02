@@ -47,18 +47,26 @@ static uint32_t uni_turns(uint32_t r, int32_t p16, int32_t d16)
 #include "eng_trio.c"
 #endif
 #include "eng_drawbar.c"
+#if !SMK_MESH_BUILD                /* (Mewcoder Mesh: no GRAIN / PHYS, their arena share freed: hq-insert-build.md §9) */
 #include "eng_grain.c"
+#endif
 #include "eng_fm6.c"            /* FM6: 6-operator FM, msfa ported (fm6_core.c, Apache-2.0); SLOOP 2.4 */
+#if !SMK_MESH_BUILD
 #include "eng_phys.c"           /* PHYS: physical models, from Felucca 1.0 (DaisySP, Rings: MIT); SLOOP 2.5 */
+#endif
 #if !SMK_VOC_LEAN
 #include "eng_noise.c"          /* NOISE: from Felucca 1.0; SLOOP 2.5 */
 #endif
 
 typedef union {
+#if !SMK_MESH_BUILD
     gr_part_t grain;
+#endif
     drw_part_t drawbar;                  /* eng_drawbar.c: the part's wheels, percussion and rotary (sloop-lab) */
     fm6_part_t fm6;                      /* eng_fm6.c: six notes and the operator buses */
+#if !SMK_MESH_BUILD
     uint32_t phys[PHYS_ARENA / 4u];      /* eng_phys.c: two SYMP slots or three small ones */
+#endif
 } eng_arena_t;
 static eng_arena_t eng_arena[NPART] __attribute__((section(".pool")));
 static uint8_t eng_arena_own[NPART];            /* the engine + 1 whose state is in it, 0 = none */
@@ -94,6 +102,11 @@ static void *eng_arena_of(const track_t *t, uint32_t eng)
 /* fx.c units_split: rendering t this block would draw rng() (libc.c), so t stays on core 0, where the draws
  * keep their order: a sounding voice's slot is not on the part's MODEL (phys_render resets it with a draw).
  * When the arena or the layout is not PHYS's yet, every slot starts over (phys_slot_of): taken as a draw */
+#if SMK_MESH_BUILD
+#define phys_render_draws(t, model) 0   /* (Mewcoder Mesh: no PHYS) */
+#define ENG_IS_PHYS(e) ((void)(e), 0)
+#else
+#define ENG_IS_PHYS(e) ((e) == &ENG_PHYS)
 static int phys_render_draws(const track_t *t, int32_t model)   /* model: the MODEL this block renders with (fx.c) */
 {
     uint32_t p = (uint32_t)(t - trk), md = (uint32_t)model % PM_COUNT, big = md == PM_SYMP, i;
@@ -108,6 +121,7 @@ static int phys_render_draws(const track_t *t, int32_t model)   /* model: the MO
             return 1;
     return 0;
 }
+#endif
 #if FELUCCA_SLICE
 #include "eng_slice.c"
 #endif
@@ -115,9 +129,15 @@ static int phys_render_draws(const track_t *t, int32_t model)   /* model: the MO
 #if SMK_VOC_LEAN
 /* the vocoder build: an engine left out keeps its number (the stores, the editor protocol), its slot ANALOG's;
  * eng_live turns its number into ANALOG's (0) wherever one comes in, so it is never a track's */
+#if SMK_MESH_BUILD                 /* (Mewcoder Mesh: GRAIN and PHYS out too) */
+static const engine_t *const ENGINES[NENGINES] = {&ENG_ANALOG, &ENG_ANALOG, &ENG_PHASE, &ENG_ANALOG, &ENG_SAMPLE,
+                                                    &ENG_ANALOG, &ENG_ANALOG, &ENG_DRAWBAR, &ENG_ANALOG, &ENG_FM6,
+                                                    &ENG_ANALOG, &ENG_ANALOG, &ENG_SLICE};
+#else
 static const engine_t *const ENGINES[NENGINES] = {&ENG_ANALOG, &ENG_ANALOG, &ENG_PHASE, &ENG_ANALOG, &ENG_SAMPLE,
                                                     &ENG_ANALOG, &ENG_ANALOG, &ENG_DRAWBAR, &ENG_GRAIN, &ENG_FM6,
                                                     &ENG_PHYS, &ENG_ANALOG, &ENG_SLICE};
+#endif
 static uint32_t eng_live(uint32_t e)
 {
     e %= NENGINES;

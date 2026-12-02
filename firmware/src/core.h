@@ -26,6 +26,14 @@ enum { V_POLY, V_MONO, V_LEGATO, V_UNISON };   /* P_VOICE */
 #if SMK_VOC_LEAN && !FELUCCA_SLICE
 #error "SMK_VOC_LEAN: built with SLICE (FELUCCA_SLICE=1)"
 #endif
+#ifndef SMK_MESH_BUILD
+#define SMK_MESH_BUILD 0         /* SMK-37, Mewcoder Mesh (smk37-devtools hq-insert-build.md): the lean vocoder +
+                                  * harmoniser build. Build 1 (§9): Mewcoder + Harmoniser with no GRAIN / PHYS (their
+                                  * numbers kept: engines.c eng_live) and the harmoniser's VOICE lane only (smk_harm.h) */
+#endif
+#if SMK_MESH_BUILD && !(SMK_VOC_LEAN && SMK_HARM_BUILD && SMK_UAC_IN_PROBE && BOARD_SMK37)
+#error "SMK_MESH_BUILD: built on the vocoder build with the harmoniser (SMK_VOC_LEAN=1 SMK_HARM_BUILD=1 SMK_UAC_IN_PROBE=1, SMK-37)"
+#endif
 /* SLOOP 2.4: FM6 (eng_fm6.c) is engine 9 in every build; SLICE, when built, comes last (10). Projects and user
  * presets store the engine index as a byte, and no shipped SLOOP was built with SLICE, so its number is stored
  * nowhere: FM6 may take 9 and SLICE moves up (engines.c ENGINES[], params.c N_ENGNAME follow this order) */

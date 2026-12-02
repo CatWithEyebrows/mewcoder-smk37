@@ -61,6 +61,7 @@ BOARD_PREFIX = {"fm1": "FM-1_9", "smk37": "SMK-37 Pro_9"}   # identity of a rele
 # uses; SMK-37 Elite_900 is Felucca's): Mewcoder, Mewcoder + Harmoniser (SMK_HARM_BUILD=1). Their update loader keeps
 # ota-<model>_900 (the installers know it as ours); the package and the running firmware report these
 VOC_IDENT = {"0": "9370001", "1": "9370002"}
+MESH_IDENT = "9370003"              # Mewcoder Mesh (SMK_MESH_BUILD=1, on the harmoniser build; hq-insert-build.md §1)
 BOARD_DEFS = {"fm1": [], "smk37": ["-DBOARD_SMK37=1"]}       # the FM-1 build gets no new flag (byte-identical)
 # smk37: the keyboard's model name (MODEL env or --model); one hardware, three names. pro adds no flag
 MODELS = {"pro": "SMK-37 Pro", "elite": "SMK-37 Elite", "mke": "MKE-P37"}
@@ -227,7 +228,8 @@ def build_app():
     for flag in ("FELUCCA_FLASH", "FELUCCA_OTA", "FELUCCA_OTA_DRYRUN", "FELUCCA_CDC", "FELUCCA_UART",
                  "FELUCCA_ICONS", "FELUCCA_SLICE", "FELUCCA_CDC_ON", "FELUCCA_DATA_UNTAGGED_OK",
                  "FELUCCA_CPU1", "FELUCCA_LOGO_TEXT", "SMK_UAC_PROBE", "SMK_UAC_IN_PROBE", "SMK_VOC_LEAN",
-                 "SMK_HARM_BUILD"):   # (SMK_HARM_BUILD=1: Mewcoder + Harmoniser; unset: Mewcoder)
+                 "SMK_HARM_BUILD", "SMK_MESH_BUILD"):   # (SMK_HARM_BUILD=1: Mewcoder + Harmoniser; unset: Mewcoder;
+                                                        # SMK_MESH_BUILD=1 on top: Mewcoder Mesh)
         v = os.environ.get(flag)    # unset: the default in firmware/src/felucca.c
         if v in ("0", "1"):
             flags.append(f"-D{flag}={v}")
@@ -382,6 +384,17 @@ def check(img, syms, dis, rt):
     lr_where = (f"lowram {lowram} B in the pool" if sym("_lr_start") >= 0x01C20000 else
                 f"lowram {lowram} B of {0x01C07F00 - sym('_lr_start')}")
     notes.append(f"image {len(img)} B; RAM .data+.bss {bss} B of 98304; {lr_where}; pool {pool} B of {pool_len}")
+    if os.environ.get("SMK_MESH_BUILD") == "1":   # Mewcoder Mesh build 1 (hq-insert-build.md §9): the RAM map, the
+        objs = {}                                 # largest objects of the pool and of .data + .bss, for §6's sizing
+        for m in re.finditer(r"^[0-9a-f]+ [lgw ]\s*O (\.\S+)\s+([0-9a-f]+) (\S+)$", syms, re.M):
+            sec, size, nm = m.group(1), int(m.group(2), 16), m.group(3)
+            g = "pool" if sec.startswith((".pool", ".lowram")) else "bss" if sec.startswith((".bss", ".sbss", ".data", ".sdata")) else None
+            if g and size:
+                objs.setdefault(g, []).append((size, nm))
+        for g in ("pool", "bss"):
+            top = sorted(objs.get(g, []), reverse=True)[:24]
+            notes.append(f"mesh RAM map, {g} (largest {len(top)} of {len(objs.get(g, []))}, "
+                         f"{sum(s for s, _ in objs.get(g, []))} B): " + ", ".join(f"{nm} {s}" for s, nm in top))
     if bss > 96 * 1024:
         errors.append("RAM region overflow")
     if pool_len - pool < 8192:                    # keep >= 8 KiB of the pool spare
@@ -462,6 +475,8 @@ def main():
     ident = VOC_IDENT.get(os.environ.get("SMK_HARM_BUILD") or "0") if (
         BOARD == "smk37" and os.environ.get("SMK_UAC_IN_PROBE") == "1" and os.environ.get("SMK_VOC_LEAN") == "1"
         and os.environ.get("SMK_UAC_PROBE") != "1") else None
+    if ident and os.environ.get("SMK_MESH_BUILD") == "1":
+        ident = MESH_IDENT
     if ident:                       # the vocoder builds: an identity of their own (The Firmware Hub's rule 3)
         PRODUCT = PRODUCT.rsplit("_", 1)[0] + "_" + ident
     if a.release:                   # one digit each: the identity has room for two

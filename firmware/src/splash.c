@@ -180,7 +180,9 @@ UI_SMALL static void sloop_splash(void)
 {
     static char b[40];
     const char *v = FELUCCA_VERSION;
-#if SMK_UAC_IN_PROBE && SMK_HARM_BUILD
+#if SMK_MESH_BUILD
+    static const char *const T[3] = {"MEWCODER ", "MESH", ""};   /* (the "+" slot's magenta: MESH) */
+#elif SMK_UAC_IN_PROBE && SMK_HARM_BUILD
     static const char *const T[3] = {"MEWCODER ", "+", " HARMONISER"};
 #elif SMK_UAC_IN_PROBE
     static const char *const T[3] = {"MEWCODER", "", ""};

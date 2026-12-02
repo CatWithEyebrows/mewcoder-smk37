@@ -198,7 +198,9 @@ static int16_t hm_lin[4] = {HM_LIN_0, HM_LIN_0, HM_LIN_0, HM_LIN_0};   /* T2, T3
 #define HM_QTHR 3
 #define HM_QBLK 448u                     /* blocks of 32 (~325 ms) */
 static hm_lane_t hm_ln[HL_N] HM_POOL;
+#if !SMK_MESH_BUILD                  /* (Mewcoder Mesh: the VOICE lane only, hq-insert-build.md §1: 42 KB freed) */
 static int16_t hm_lmem[HL_N - 1u][HM_LENG] HM_POOL;   /* T2, T3, DRUMS (42 KB; the VOICE lane's in smk_fxpool) */
+#endif
 static struct {                      /* the block's shared values (hm_block, core 0; the lanes read them) */
     int32_t gt[3], lg[3], pl[3], pr[3];   /* each voice: its gate (Q15), LEVEL x on (Q15), pan's left / right (Q12) */
     int32_t fbk, wg, dg, ig, kd;     /* feedback (Q15 over the voices), WET (Q15), DRY LEVEL (Q15), INPUT LEVEL (Q12), the
@@ -211,7 +213,11 @@ static struct {                      /* the block's shared values (hm_block, cor
 static uint8_t hm_spread;            /* G3 K5 SPREAD 0 .. 100 (V1 left, V3 right; kept: vocset) */
 static uint8_t hm_vmode, hm_vpark;   /* VOCODER > MODE set aside while HARMONY is on (the vocoder off, MODE AUDIO: §10a-2);
                                       * hm_vpark: a load gave it before HARMONY was taken (project.c vocv_put) */
+#if SMK_MESH_BUILD
+#define HM_LANE_ON(k) (hm_on && (k) == HL_VOICE)   /* (Mewcoder Mesh: the VOICE lane only; bank F's sends do nothing) */
+#else
 #define HM_LANE_ON(k) (hm_on && ((k) == HL_VOICE || hm_send[(k) & 3u]))   /* (a track's lane: bank F above 0) */
+#endif
 static struct {
     uint8_t note[3];                 /* each voice's note (0: none) */
     uint32_t age[3], seq;            /* .. its order (the oldest the lowest); the next */
@@ -572,8 +578,15 @@ static void hm_lane_start(uint32_t k)
 {
     hm_lane_t *L = &hm_ln[k % HL_N];
     memset(L, 0, sizeof *L);
+#if SMK_MESH_BUILD
+    L->mem = hm_ring;                    /* (Mewcoder Mesh: only the VOICE lane runs, HM_LANE_ON; the others' memory is
+                                          * never read or written, so theirs points at the VOICE lane's, untouched) */
+    if (!k)
+        memset(L->mem, 0, HM_LENG * sizeof L->mem[0]);
+#else
     L->mem = k ? hm_lmem[(k - 1u) % (HL_N - 1u)] : hm_ring;
     memset(L->mem, 0, HM_LENG * sizeof L->mem[0]);
+#endif
     L->ph[1] = (int32_t)(HM_SEG << 14), L->ph[2] = (int32_t)(HM_SEG << 15);
     L->run = 1;
 }
