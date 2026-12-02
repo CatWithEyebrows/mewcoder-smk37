@@ -18,8 +18,14 @@
 #define UI_SMALL
 #endif
 #define ED_HDR0 0x7D
+#if SMK_MESH_BUILD                /* Mewcoder Mesh: its own header, "MS" (mesh-ui-spec.md §9): a SLOOP editor never talks to
+                                   * it, nor its editor to SLOOP; the update (ota.c) has its own frames, unchanged */
+#define ED_HDR1 0x4D
+#define ED_HDR2 0x53
+#else
 #define ED_HDR1 0x46
 #define ED_HDR2 0x4C
+#endif
 enum { ED_INFO = 1, ED_GET, ED_SET, ED_DUMP, ED_DESC, ED_STEP_GET, ED_STEP_SET, ED_PRESET, ED_PROJECT, ED_NAMES,
        ED_SMP_BEGIN, ED_SMP_WRITE, ED_SMP_END, ED_SMP_ERASE, ED_SMP_INFO,
        ED_UP_LIST, ED_UP_GET, ED_UP_PUT, ED_UP_STORE, ED_UP_LOAD, ED_UP_ERASE,   /* v2: user presets */
