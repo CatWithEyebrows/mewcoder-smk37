@@ -128,6 +128,24 @@ static uint8_t voc_dbg;                  /* (console "setup dbg N": bit 0 no HQ,
                                           * saws in every SETUP; 0 at boot) */
 static int16_t uin_dst[UD_N][VOC_MAXN];  /* this block's input a destination (usb.c uin_block); [UD_T3] is the voice */
 #define voc_in (uin_dst[UD_T3])
+#if SMK_MESH_BUILD
+/* CHAIN (mesh-audit.md §9.4, the owner 2026-12-03): both units on, one feeds the other, one block (32 samples, 0.7 ms)
+ * apart. VOC > HARM: track 3's output (the vocoder, after its LEVEL) into the harmoniser's input, track 3 not heard
+ * itself; HARM > VOC: the harmoniser's output (track 1's lane, after its LEVEL) into the vocoder's voice, track 1 not
+ * heard. A tap writes this block's buffer on whichever core mixes the track; mesh_chain (core 0, the next block's start,
+ * before either core's units) adds it to the other unit's input. SRAM is not cached: both cores see the buffer as
+ * written. PARALLEL, one unit or AUDIO IN off: no chain, nothing tapped */
+enum { MCH_OFF, MCH_VH, MCH_HV };
+static int16_t mesh_cb[2][VOC_MAXN] __attribute__((section(".pool")));   /* (.bss is full: the pool, zeroed at boot) */
+static uint8_t mesh_cw, mesh_ch;         /* the buffer the taps write this block; this block's chain (MCH_*) */
+static void mesh_chain(uint32_t n);      /* (ms_voice.c) */
+static inline void mesh_ctap(uint32_t i, int32_t x)   /* a sample of the head unit's output: the track's scale to int16
+                                                       * (VOC_VS's inverse, as fx.c hm_in1) */
+{
+    int32_t v = clamp(x >> 4, -95998, 95998);
+    mesh_cb[mesh_cw & 1u][i & (VOC_MAXN - 1u)] = (int16_t)clamp((v * 22370) >> 11, -32768, 32767);
+}
+#endif
 #define UIN_DST 1                        /* (usb.c: the destinations are here) */
 /* SETUP > TRIM L / TRIM R (2026-11-11, the owner: "the input levels is the key"; the voice came in at -4 dBFS peaks):
  * each side's level before its route, -18 .. +6 dB in 1 dB steps (index 18: 0 dB, exact: x 4096 >> 12), saturated to

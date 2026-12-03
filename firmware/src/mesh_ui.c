@@ -66,25 +66,19 @@ static int mz_both(void) { return mesh_v[MID_VOCON] && mesh_v[MID_HARMON]; }
 static uint32_t mz_at(uint32_t pos) { return pos < 2u ? (mesh_v[MID_ORDER] ? 1u - pos : pos) : pos; }
 static int mz_unit_on(uint32_t ln) { return ln == LN_VOC ? mesh_v[MID_VOCON] != 0 : ln == LN_HARM ? mesh_v[MID_HARMON] != 0 : 1; }
 
-/* the units on / off (pads 5, 6): today one at a time (the vocoder is set aside while HARMONY runs: both together is
- * build 2), so both on plays HARMONY and says so */
+/* the units on / off (pads 5, 6), each on its own: both on run together, CHAIN or PARALLEL (pad 7), in ORDER (pad 8;
+ * fx.c mesh_chain) */
 static void mz_units_apply(void)
 {
     int want_h = mesh_v[MID_HARMON] != 0, want_v = mesh_v[MID_VOCON] != 0;
     if (want_h != (hm_on || hm_want))
         hm_set(want_h ? 1u : 0u);                       /* (as the menu's HARMONY row, without its FADER BANK) */
-    if (!want_h)
-        voc_mode = (uint8_t)(want_v ? VM_SAW : VM_OFF);
-    if (want_h && want_v)
-        mz_say("CHAIN:", "BUILD 2");
+    voc_mode = (uint8_t)(want_v ? VM_SAW : VM_OFF);
 }
-static void mz_units_sync(void)                         /* (changed elsewhere: the menu, a load) */
+static void mz_units_sync(void)                         /* (changed elsewhere: the console, a load) */
 {
-    if (!mz_both()) {
-        mesh_v[MID_HARMON] = (int16_t)(hm_on || hm_want);
-        if (!mesh_v[MID_HARMON])
-            mesh_v[MID_VOCON] = (int16_t)(voc_mode % VM_N == VM_SAW);
-    }
+    mesh_v[MID_HARMON] = (int16_t)(hm_on || hm_want);
+    mesh_v[MID_VOCON] = (int16_t)(voc_mode % VM_N == VM_SAW);
 }
 
 /* the lane's track (the keys, REC): VOC and MS the carrier's (track 3), HARM track 1; PERFORM the last unit lane's */
@@ -324,11 +318,11 @@ static void mz_pad(uint32_t p)
             return;
         }
         mesh_v[MID_CHAIN] = (int16_t)!mesh_v[MID_CHAIN];
-        mz_say(mesh_v[MID_CHAIN] ? "PARALLEL" : "CHAIN", "(BUILD 2)");
+        mz_say(mesh_v[MID_CHAIN] ? "PARALLEL" : "CHAIN", mesh_v[MID_CHAIN] ? "BOTH HEARD" : mesh_v[MID_ORDER] ? "HARM > VOC" : "VOC > HARM");
         return;
     case 7u:
         mesh_v[MID_ORDER] = (int16_t)!mesh_v[MID_ORDER];
-        mz_say(mesh_v[MID_ORDER] ? "HARM > VOC" : "VOC > HARM", mz_both() ? "(BUILD 2)" : 0);
+        mz_say(mesh_v[MID_ORDER] ? "HARM > VOC" : "VOC > HARM", mz_both() && mesh_v[MID_CHAIN] ? "(PARALLEL)" : 0);
         return;
     default:
         mz_bottom_down(p - 8u);

@@ -1095,6 +1095,12 @@ static void hm_insert(uint32_t k, const int32_t *x, uint32_t n, mixacc_t *mx, in
                 m = (int32_t)(((int64_t)m * dq) >> 15) + e;
         }
 #endif
+#if SMK_MESH_BUILD
+        if (mesh_ch == MCH_HV && k == HL_VOICE) {      /* (HARM > VOC: into the vocoder's voice, not the mix) */
+            mesh_ctap(i, m);
+            continue;
+        }
+#endif
         a = m < 0 ? -m : m;
         if (a > *pk)
             *pk = a;                                    /* (the track's meter: what it sends on, after its fader) */
@@ -1298,6 +1304,12 @@ static void mix_part_run(track_t *t, uint32_t n, mixacc_t *mx, int32_t *b)
                 g >>= 3;                                /* (Q12: no 32-bit overflow) */
                 x = MULQ12R(x, g, 4);
             }
+#if SMK_MESH_BUILD
+            if (mesh_ch == MCH_VH && t == &trk[VOC_TRK]) {   /* (VOC > HARM: into the harmoniser, not the mix) */
+                mesh_ctap(i, x);
+                x = 0;
+            }
+#endif
 #if BOARD_SMK37
             if (tp_on)
                 x = tp_x((uint32_t)(t - trk) % NPART, i, x);   /* STEM FX: the punch-ins on the track */
@@ -1417,6 +1429,7 @@ static void hm_apply(void)
     }
     hm.rep = 0;
     hm_pad = 0, hm.padl = 0;                            /* (the page's pads: none held) */
+#if !SMK_MESH_BUILD                                     /* (Mesh: both units run together, CHAIN / PARALLEL) */
     if (on && !hm_on) {                                 /* the vocoder off while HARMONY is on: MODE AUDIO, its own
                                                          * set aside (harmoniser-spec.md §10a-2) */
         if (!hm_vpark)
@@ -1425,6 +1438,7 @@ static void hm_apply(void)
     } else if (!on && hm_on) {
         voc_mode = (uint8_t)(hm_vmode % VM_N);
     }
+#endif
     hm_vpark = 0;
     hm_on = (uint8_t)on;
 }
@@ -2230,6 +2244,12 @@ static void mix_block(int32_t *out, uint32_t n)
 #ifdef SMK_HARM
     if (hm_want != hm_on)
         hm_apply();
+#if SMK_MESH_BUILD
+    if (VOC_AUDIO_ON && n <= CTL)
+        mesh_chain(n);                                  /* (CHAIN: the head unit's last block into the other's input) */
+    else
+        mesh_ch = MCH_OFF;
+#endif
     hm_ring = smk_fxpool;                               /* the VOICE lane's memory (T1's unit); the other lanes' in .pool */
 #if !MIX_PIPE
     hm_dran = 0;                                        /* (the pipeline: after the tail, below; the tail reads it) */

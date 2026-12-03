@@ -8,6 +8,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <signal.h>
+#include <math.h>
 /* the registers: a sparse RAM, 4 KB pages on first touch */
 #define HOST_NPAGE 256u
 static struct { uint32_t base; uint8_t *p; } host_pg[HOST_NPAGE];
@@ -53,12 +54,32 @@ void isr_alnk0(void) {}
 /* ------------------------------------------------------------------ the unit, as main.c runs it --- */
 static uint32_t host_halves;
 static const char *host_stage = "";
+static int host_feed;                            /* a voice into AUDIO IN (the USB ring, as uac_rx writes it) */
+static uint32_t host_ph;
+static double host_e;                             /* the output's energy since host_e_clear */
+static uint32_t host_en;
+static void host_e_clear(void) { host_e = 0, host_en = 0; }
+static double host_rms(void) { return host_en ? sqrt(host_e / host_en) : 0.0; }
 static void host_audio_half(void)                 /* one half buffer, as fm1_alnk0_irq renders it (one core) */
 {
     uint32_t b;
+    if (host_feed)                                /* a sung "aah" at 110 Hz: a saw with a vowel's tilt, -14 dBFS */
+        for (b = 0; b < HALF_FRAMES; b++) {
+            int32_t x;
+            host_ph += (uint32_t)(110.0 * 4294967296.0 / FS);
+            x = (int32_t)(host_ph >> 16) - 32768;
+            x = x / 5 + (int32_t)(6000.0 * sin(host_ph * (6.283185307 * 5.0 / 4294967296.0)));
+            uin_ring[uin_w & (UIN_N - 1u)] = (uint32_t)(uint16_t)x | (uint32_t)(uint16_t)x << 16;
+            uin_w++;
+        }
     felucca_dbg.in_audio = 1;
     for (b = 0; b < HALF_FRAMES; b += CTL)
         audio_block(abuf + 2u * b, CTL);
+    for (b = 0; b < HALF_FRAMES; b++) {
+        double l = abuf[2u * b], r = abuf[2u * b + 1u];
+        host_e += (l * l + r * r) * 0.5;
+        host_en++;
+    }
 #if MIX_PIPE
     mix_tail_wait();
 #endif
@@ -272,6 +293,50 @@ int main(int argc, char **argv)
 #endif
     press(BT_PATCH); idle(50); release(BT_PATCH);
     check(ui.menu == 0, "PATCH held again closes it");
+#if SMK_MESH_BUILD
+    /* the units: a voice into AUDIO IN (both inputs VOICE > BOTH), track 3 holding A3 as the carrier; each mode's output
+     * and, chained, the head unit's output reaching the other's input */
+    {
+        static const struct { int v, h, par, hv; const char *name; } M[] = {
+            {0, 0, 0, 0, "neither (the voice on track 3, dry)"}, {1, 0, 0, 0, "VOC"}, {0, 1, 0, 0, "HARM"},
+            {1, 1, 1, 0, "PARALLEL"}, {1, 1, 0, 0, "CHAIN VOC > HARM"}, {1, 1, 0, 1, "CHAIN HARM > VOC"}};
+        uint32_t m;
+        uin_mode = 1u;
+        uin.alt = 1u;
+        mesh_v[MID_INPAIR] = 1;
+        voc_inl = voc_inr = VR_VOX;
+        host_feed = 1;
+        trk_note_on(&trk[VOC_TRK], 57u, 100u);
+        for (m = 0; m < sizeof M / sizeof M[0]; m++) {
+            int32_t pk = 0;
+            mesh_v[MID_VOCON] = (int16_t)M[m].v, mesh_v[MID_HARMON] = (int16_t)M[m].h;
+            mesh_v[MID_CHAIN] = (int16_t)M[m].par, mesh_v[MID_ORDER] = (int16_t)M[m].hv;
+            mz_units_apply();
+            idle(40);
+            host_e_clear();
+            for (j = 0; j < 30u; j++) {
+                frame();
+                for (i = 0; i < VOC_MAXN; i++) {
+                    int32_t a = mesh_cb[0][i] < 0 ? -mesh_cb[0][i] : mesh_cb[0][i], b = mesh_cb[1][i] < 0 ? -mesh_cb[1][i] : mesh_cb[1][i];
+                    pk = a > pk ? a : pk, pk = b > pk ? b : pk;
+                }
+            }
+            printf("mesh: units %-38s out rms %9.1f  chain %u  head's peak into the other %6d\n", M[m].name, host_rms(),
+                   mesh_ch, pk);
+            snprintf(n, sizeof n, "units-%u", m);
+            shot(n);
+            check(host_rms() > 1.0, M[m].name);
+            if (M[m].v && M[m].h && !M[m].par)
+                check(mesh_ch == (M[m].hv ? MCH_HV : MCH_VH) && pk > 100, "  .. chained: the head unit feeds the other");
+            else
+                check(mesh_ch == MCH_OFF, "  .. not chained");
+        }
+        host_feed = 0;
+        mesh_v[MID_VOCON] = mesh_v[MID_HARMON] = 0;
+        mz_units_apply();
+        idle(20);
+    }
+#endif
     /* random use */
     for (i = 0; i < 20000u; i++) {
         uint32_t r = rnd(10);

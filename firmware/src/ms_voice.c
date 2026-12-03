@@ -88,6 +88,69 @@ static const uint8_t MF_MID[5] = {MID_VOCON, MID_HARMON, MID_CHAIN, MID_ORDER, M
 static int mesh_fl(uint32_t f) { return mesh_v[MF_MID[f % 5u]]; }
 static void mesh_fl_set(uint32_t f, int v) { mesh_v[MF_MID[f % 5u]] = (int16_t)v; }
 
+static uint32_t mesh_isqrt(uint32_t x)                  /* floor(sqrt(x)) */
+{
+    uint32_t r = 0, b = 1u << 30;
+    while (b > x)
+        b >>= 2;
+    while (b) {
+        if (x >= r + b)
+            x -= r + b, r = (r >> 1) + b;
+        else
+            r >>= 1;
+        b >>= 2;
+    }
+    return r;
+}
+static uint32_t mesh_blk_e(const int16_t *x, uint32_t n)  /* a block's energy, (x / 4)^2 summed: 32 of them in 32 bits */
+{
+    uint32_t i, e = 0;
+    for (i = 0; i < n; i++) {
+        int32_t v = x[i] >> 2;
+        e += (uint32_t)(v * v);
+    }
+    return e;
+}
+/* this block's chain (smk_vocoder.h mesh_cb): which, the last block's head output into the other unit's input, a clean
+ * buffer for this block's taps. Every block AUDIO IN is on (fx.c mix_block).
+ * The hand-off at the voice's level: the head unit's output is far quieter than the voice it took (the vocoder by
+ * ~30 dB on one carrier note, the harmoniser by ~12, measured on the host), and the levels would compound - CHAIN
+ * ~17 dB under either unit alone. So the second unit hears the head's output brought up to the level of the voice the
+ * head heard: the two energies smoothed (~25 ms), the gain their ratio's root, 0 .. +30 dB, held while either is
+ * silent, glided across the block */
+static struct { uint32_t ein, eout; int32_t g; } mch = {0, 0, 4096};
+static void mesh_chain(uint32_t n)
+{
+    int both = mesh_v[MID_VOCON] && mesh_v[MID_HARMON] && hm_on && voc_mode % VM_N == VM_SAW && VOC_AUDIO_ON;
+    uint32_t ch = both && !mesh_v[MID_CHAIN] ? (mesh_v[MID_ORDER] ? MCH_HV : MCH_VH) : MCH_OFF, i;
+    if (ch != mesh_ch) {                                /* (a chain made or broken: nothing of the old one carried) */
+        memset(mesh_cb, 0, sizeof mesh_cb);
+        mch.ein = mch.eout = 0, mch.g = 4096;
+    }
+    mesh_ch = (uint8_t)ch;
+    mesh_cw ^= 1u;
+    if (ch != MCH_OFF) {
+        const int16_t *pv = mesh_cb[mesh_cw ^ 1u];      /* (the last block's, written while it mixed) */
+        int16_t *d = uin_dst[ch == MCH_VH ? UD_HARM : UD_T3];
+        uint32_t ein = mesh_blk_e(uin_dst[ch == MCH_VH ? UD_T3 : UD_HARM], n), eout = mesh_blk_e(pv, n);
+        int32_t g0 = mch.g, g1 = g0;
+        mch.ein = mch.ein - (mch.ein >> 3) + (ein >> 3);
+        mch.eout = mch.eout - (mch.eout >> 3) + (eout >> 3);
+        if (mch.ein > 64u && mch.eout > 16u) {          /* (~-75 dB: below it, the gain held) */
+            uint32_t r = mch.ein / ((mch.eout >> 8) | 1u);   /* (the energies' ratio, Q8) */
+            r = r < 256u ? 256u : r > 256000u ? 256000u : r;   /* (0 .. +30 dB) */
+            g1 = (int32_t)(mesh_isqrt(r) << 8);         /* (Q4 root to Q12) */
+            g1 = g0 + ((g1 - g0) >> 3);
+        }
+        mch.g = g1;
+        for (i = 0; i < n && i < VOC_MAXN; i++) {
+            int32_t g = g0 + (((g1 - g0) * (int32_t)i) >> 5);
+            d[i] = (int16_t)clamp(d[i] + ((pv[i] * (g >> 4)) >> 8), -32768, 32767);   /* (32 bits: g < 2^17) */
+        }
+    }
+    memset(mesh_cb[mesh_cw], 0, sizeof mesh_cb[0]);    /* (no tap this block, the head silent: silence next) */
+}
+
 /* the global SWEEP's part of a section's (§6a): never on the CARRIER while it is the vocoder's carrier */
 static int32_t ms_gsweep(uint32_t base)
 {
