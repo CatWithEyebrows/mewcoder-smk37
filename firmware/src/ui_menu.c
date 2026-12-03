@@ -47,6 +47,9 @@ enum { MI_COLOR, MI_ZOOM,
 #if SMK_UAC_IN_PROBE
        MI_VSETUP, MI_VCARR, MI_VINL, MI_VINR,      /* the vocoder build: SETUP > SETUP, CARRIER, IN L, IN R
                                                     * (smk_vocoder.h; kept, project.c) */
+#if SMK_MESH_BUILD
+       MI_VPAIR,                                   /* Mesh: INPUT > STEREO PAIR (mesh_v MID_INPAIR: IN 2 follows IN 1) */
+#endif
        MI_VTRL, MI_VTRR,                           /* INPUT > TRIM L, TRIM R, each with its meter (smk_vocoder.h voc_trim,
                                                     * uin_pk; kept, project.c) */
 #if !SMK_UAC_PROBE
@@ -124,18 +127,28 @@ static const char *const MI_NAME[MI_COUNT] = {"COLOR", "ZOOM",
                                               "USB LAYOUT", "STEM RATE", "STEM FILTER", "STEREO PAIR", "STEM LEVEL",
                                               "STEM FX", "FADE", "XFADE", "CURVE", "TRIPLETS", "VARIATION",
 #if SMK_UAC_IN_PROBE
+#if SMK_MESH_BUILD
+                                              "SETUP", "CARRIER", "IN 1", "IN 2", "STEREO PAIR", "TRIM 1", "TRIM 2",
+#else
                                               "SETUP", "CARRIER", "IN L", "IN R", "TRIM L", "TRIM R",
+#endif
 #if !SMK_UAC_PROBE
                                               "AUDIO IN",
 #endif
                                               "MODE", "LEVEL", "DRY", "HF", "CUTOFF", "RESO", "VOICE", "NOISE",
                                               "BRIDGE", "THRESHOLD", "AGC", "MOD WHEEL", "TILT", "COLOUR", "BLEND", "RESPONSE",
                                               "FULL HQ", "ATTACK", "RELEASE", "GATE DELAY", "BRIDGE MODE",
+#if SMK_MESH_BUILD
+                                              "HARMONY", "INTERVALS", "SUNG NOTE",
+                                              "HARM MONO", "HARM THIN", "T2", "T3", "DRUMS", "HARM RATE", "T2", "T3", "DRUMS",
+                                              "T1", "T2", "MS POLY",
+#else
 #if SMK_HARM_BUILD
                                               "HARMONY", "INTERVALS", "SUNG NOTE",
                                               "LANE MONO", "VOICE", "T2", "T3", "DRUMS", "VOICE", "T2", "T3", "DRUMS",
 #endif
                                               "T1", "T2", "T3",
+#endif
 #if SMK_CEM
                                               "SLOPE", "WARMTH", "DRIFT", "T1", "T2", "T3", "DRUMS",
 #endif
@@ -169,28 +182,32 @@ static const char *const MI_NAME[MI_COUNT] = {"COLOR", "ZOOM",
 /* Mewcoder Mesh (mesh-ui-spec.md §7): its own sections and rows (no DAW, drums, SLOOP lanes, CEM / TRACK FILTER, STEREO
  * PAIR). A row is a position: MI_AT(p) the item there, ui.menu_sel a position; the rows that come with later builds
  * (MODE, MS, SLOTS, FX) join then */
+/* build 3 (mesh-audit.md §3, §8): no row locks another or repeats a pad / page. Gone: SETUP (fixed: the units' tracks
+ * only), VOCODER > MODE and HARMONY > HARMONY (pads 5 and 6), CARRIER (the MS voice and its pages), the old POLY CAP and
+ * LANE sections, LIMITER (HARMONY overrode CLASSIC: Mesh is always SOFT) */
+/* Mesh state the rows read (ms_voice.c, after mesh_id.h: its table names the MI_ rows, so it comes after this file) */
+enum { MF_VOCON, MF_HARMON, MF_CHAIN, MF_ORDER, MF_INPAIR };
+static int mesh_fl(uint32_t f);
+static void mesh_fl_set(uint32_t f, int v);
 static const uint8_t MESH_ROWS[] = {
     MI_COLOR, MI_ZOOM, MI_KLAY, MI_ACCEL,                        /* SCREEN */
     MI_LIGHTS, MI_KEYS, MI_NOTES, MI_SAVER,                      /* LIGHTS */
-    MI_LOWCUT, MI_LIMIT, MI_USB,                                 /* AUDIO */
+    MI_LOWCUT, MI_USB,                                           /* AUDIO */
 #if FELUCCA_CDC
     MI_SERIAL,
 #endif
-    MI_VTRL, MI_VTRR,                                            /* INPUT */
+    MI_VINL, MI_VINR, MI_VPAIR,                                  /* INPUT */
 #if !SMK_UAC_PROBE
     MI_UIN,
 #endif
+    MI_VTRL, MI_VTRR,                                            /* TRIM */
     MI_LAYOUT, MI_SRATE, MI_SFILT, MI_SLVL,                      /* USB */
-    MI_PC1, MI_PC3,                                              /* POLY CAP */
-    MI_VSETUP, MI_VCARR, MI_VINL, MI_VINR,                       /* SETUP */
-    MI_VMODE, MI_VLVL, MI_VDRY, MI_VHF,                          /* VOCODER */
-    MI_VCUT, MI_VRES, MI_VVM, MI_VPINK,                          /* CARRIER */
+    MI_PC3, MI_LT0, MI_LR0, MI_LMONO,                            /* MODE: what a chained mode may trade (CPU) */
+    MI_VLVL, MI_VDRY, MI_VHF, MI_VFHQ,                           /* VOCODER */
     MI_VBR, MI_VTHR, MI_VAGC, MI_VMWA,                           /* SILENCE */
     MI_VTILT, MI_VCOL, MI_VBLEND, MI_VNORM,                      /* BRIDGE TONE */
     MI_VEATT, MI_VEREL, MI_VGDEL, MI_VBRM,                       /* ENVELOPE */
-    MI_VFHQ,                                                     /* QUALITY */
-    MI_HON, MI_HINT, MI_HNOTE, MI_LMONO,                         /* HARMONY */
-    MI_LT0, MI_LR0,                                              /* LANE: the voice's THIN and RATE */
+    MI_HINT, MI_HNOTE,                                           /* HARMONY */
     MI_SFX, MI_PFADE, MI_XFADE, MI_CURVE,                        /* PUNCH */
     MI_RTRIP, MI_RVAR,                                           /* PUNCH 2 */
     MI_ADV, MI_FRET,                                             /* SEQ */
@@ -199,19 +216,19 @@ static const uint8_t MESH_ROWS[] = {
     MI_CPU1, MI_PANEL, MI_LCLEAR, MI_ABOUT};                     /* SYSTEM */
 #define MI_NPOS ((uint32_t)sizeof MESH_ROWS)
 #define MI_AT(p) ((uint32_t)MESH_ROWS[(p) % MI_NPOS])
-enum { MS_SCREEN, MS_LIGHTS, MS_AUDIO, MS_INPUT, MS_USB, MS_PCAP, MS_SETUP, MS_VOC, MS_CARR, MS_SIL, MS_TONE, MS_ENV,
-       MS_QUAL, MS_HARM, MS_LANE, MS_PUNCH, MS_PUNCH2, MS_SEQ, MS_PLAY, MS_MIDI, MS_SYSTEM, MS_COUNT };
-static const char *const MS_NAME[MS_COUNT] = {"SCREEN", "LIGHTS", "AUDIO", "INPUT", "USB", "POLY CAP", "SETUP", "VOCODER",
-                                              "CARRIER", "SILENCE", "BRIDGE TONE", "ENVELOPE", "QUALITY", "HARMONY",
-                                              "LANE", "PUNCH", "PUNCH 2", "SEQ", "PLAY", "MIDI", "SYSTEM"};
+enum { MS_SCREEN, MS_LIGHTS, MS_AUDIO, MS_INPUT, MS_TRIM, MS_USB, MS_MODE, MS_VOC, MS_SIL, MS_TONE, MS_ENV, MS_HARM,
+       MS_PUNCH, MS_PUNCH2, MS_SEQ, MS_PLAY, MS_MIDI, MS_SYSTEM, MS_COUNT };
+static const char *const MS_NAME[MS_COUNT] = {"SCREEN", "LIGHTS", "AUDIO", "INPUT", "TRIM", "USB", "MODE", "VOCODER",
+                                              "SILENCE", "BRIDGE TONE", "ENVELOPE", "HARMONY", "PUNCH", "PUNCH 2", "SEQ",
+                                              "PLAY", "MIDI", "SYSTEM"};
 #define MP_A (8u)
-#define MP_I (MP_A + 3u + (uint32_t)(FELUCCA_CDC != 0))
-#define MP_U (MP_I + 2u + (uint32_t)!SMK_UAC_PROBE)
-static const uint8_t MS_FIRST[MS_COUNT + 1] = {0, 4, MP_A, MP_I, MP_U, MP_U + 4u, MP_U + 6u, MP_U + 10u, MP_U + 14u,
-                                               MP_U + 18u, MP_U + 22u, MP_U + 26u, MP_U + 30u, MP_U + 31u, MP_U + 35u,
-                                               MP_U + 37u, MP_U + 41u, MP_U + 43u, MP_U + 45u, MP_U + 48u, MP_U + 49u,
-                                               MP_U + 53u};
-_Static_assert(MP_U + 53u == sizeof MESH_ROWS, "MESH_ROWS: the sections' rows");
+#define MP_I (MP_A + 2u + (uint32_t)(FELUCCA_CDC != 0))
+#define MP_T (MP_I + 3u + (uint32_t)!SMK_UAC_PROBE)
+#define MP_U (MP_T + 2u)
+static const uint8_t MS_FIRST[MS_COUNT + 1] = {0, 4, MP_A, MP_I, MP_T, MP_U, MP_U + 4u, MP_U + 8u, MP_U + 12u,
+                                               MP_U + 16u, MP_U + 20u, MP_U + 24u, MP_U + 26u, MP_U + 30u, MP_U + 32u,
+                                               MP_U + 34u, MP_U + 37u, MP_U + 38u, MP_U + 42u};
+_Static_assert(MP_U + 42u == sizeof MESH_ROWS, "MESH_ROWS: the sections' rows");
 #define MI_VOC0 MI_VSETUP
 #elif SMK_UAC_IN_PROBE && !SMK_HARM_BUILD           /* Mewcoder: POLY CAP after ENVELOPE */
 enum { MS_SCREEN, MS_LIGHTS, MS_AUDIO, MS_USB, MS_STEMS, MS_PUNCH, MS_PUNCH2, MS_SETUP, MS_INPUT, MS_VOC, MS_CARR, MS_SIL, MS_TONE, MS_QUAL,
@@ -244,6 +261,7 @@ static const uint8_t MS_FIRST[MS_COUNT + 1] = {MI_COLOR, MI_LIGHTS, MI_LOWCUT, M
                                                MI_DMAP, MI_SYS0, MI_COUNT};
 #define MI_VOC0 MI_ADV
 #endif
+#if !SMK_MESH_BUILD                               /* (Mesh: MESH_ROWS' sections, asserted there) */
 _Static_assert(MI_LIGHTS - MI_COLOR <= 4 && MI_LAYOUT - MI_LOWCUT <= 4 && MI_SLVL - MI_LAYOUT <= 4 && MI_SFX - MI_SLVL <= 4 &&
                MI_RTRIP - MI_SFX <= 4 &&
                MI_VOC0 - MI_RTRIP <= 4 &&
@@ -258,6 +276,7 @@ _Static_assert(MI_LIGHTS - MI_COLOR <= 4 && MI_LAYOUT - MI_LOWCUT <= 4 && MI_SLV
                MI_TRS - MI_VEL <= 4 &&
                MI_DMAP - MI_TRS <= 4 && MI_SYS0 - MI_DMAP <= 4 && MI_COUNT - MI_SYS0 <= 4,
                "SMK-37: four rows a section (K5..K8)");
+#endif
 #define MS_GAP 10                                  /* (eight tabs: those around this one that fit, menu_tabs) */
 #else
 enum { MS_SCREEN, MS_LIGHTS, MS_AUDIO, MS_SEQ, MS_SYSTEM, MS_COUNT };   /* (2.7.1: SEQ) */
@@ -353,6 +372,30 @@ UI_SMALL static const char *mi_guide(uint32_t i, uint32_t line)
             return line ? "SYNTHS+RET" : "NEEDS";
         return smk_pair % SP_N ? (line ? CH[smk_pair % SP_N] : "RET MONO") : (line ? "ON 5-6" : "EFFECTS");
     }
+#if SMK_MESH_BUILD
+    if (i == MI_VINL || i == MI_VINR) {                 /* (where it goes now: every value works, a unit off just waits;
+                                                         * eleven characters a line beside the large value) */
+        uint32_t r = (i == MI_VINL ? voc_inl : voc_inr) % VR_N;
+        int von = mesh_fl(MF_VOCON) != 0, hon = mesh_fl(MF_HARMON) != 0;
+        if (i == MI_VINR && mesh_fl(MF_INPAIR))
+            return line ? "AS IN 1" : "STEREO:";
+        if (r == VR_VOX)
+            return !line ? "VOICE TO" : von && hon ? (mesh_fl(MF_CHAIN) ? "BOTH UNITS" : mesh_fl(MF_ORDER) ? "HARM, CHAIN"
+                                                                                                         : "VOC, CHAIN")
+                                      : hon ? "HARMONISER" : "VOCODER";
+        if (r == VR_T3)
+            return !line ? "VOICE TO" : von ? "VOCODER" : "VOC IS OFF";
+        if (r == VR_HARM)
+            return !line ? "VOICE TO" : hon ? "HARMONISER" : "HARM IS OFF";
+        if (r == VR_T2)
+            return line ? "MS FILTERS" : "THROUGH";
+        if (r == VR_CARR)
+            return line ? "CARRIER" : "EXTERNAL";
+        return "";
+    }
+    if (i == MI_VPAIR)
+        return mesh_fl(MF_INPAIR) ? (line ? "ONE SOURCE" : "IN 1 + IN 2") : (line ? "ON ITS OWN" : "EACH INPUT");
+#endif
     if (i == MI_VINL || i == MI_VINR) {                 /* (what the route needs or does) */
         uint32_t r = (i == MI_VINL ? voc_inl : voc_inr) % VR_N;
         if (r == VR_HARM)
@@ -548,6 +591,18 @@ UI_SMALL static const char *mi_value(uint32_t i, uint16_t *c)
         *c = VOC_AUDIO_ON ? C_HI : C_DIM;
         return (hm_on ? NH : N)[voc_setup % VSU_N];
     }
+#if SMK_MESH_BUILD
+    case MI_VINL:                                     /* each input's route (dim: AUDIO IN off; IN 2 paired) */
+    case MI_VINR: {
+        static const char *const N[VR_N] = {"VOC", "CARRIER", "-", "LINE", "OFF", "HARM", "BOTH"};   /* (the voice to ..: the guide) */
+        uint32_t r = (i == MI_VINL ? voc_inl : voc_inr) % VR_N;
+        *c = !VOC_AUDIO_ON || (i == MI_VINR && mesh_fl(MF_INPAIR)) ? C_DIM : C_HI;
+        return N[r];
+    }
+    case MI_VPAIR:
+        *c = VOC_AUDIO_ON ? C_HI : C_DIM;
+        return mesh_fl(MF_INPAIR) ? "ON" : "OFF";
+#else
     case MI_VINL:                                     /* each USB channel's destination (dim: AUDIO IN off; a track
                                                        * the SETUP leaves on: amber, not used) */
     case MI_VINR: {
@@ -562,6 +617,7 @@ UI_SMALL static const char *mi_value(uint32_t i, uint16_t *c)
                                          ? C_AMB : C_HI;
         return N[r];
     }
+#endif
     case MI_VTRL:                                     /* each side's level before its route, -18 .. +6 dB (dim: AUDIO
                                                        * IN off) */
     case MI_VTRR: {
@@ -916,8 +972,8 @@ UI_SMALL static void draw_menu(void)
     cv_begin(240, H_HEAD, C_BLACK);
     cv_text(4, 1, &FONT_S, ui.menu == 2 ? "ABOUT" : "MENU", C_HI);
     if (ui.menu != 2) {                             /* the section and its number, as a page's "ENV DEST 2/2" */
-        char t[16];
-        str_cpy(t, MS_NAME[sec], sizeof t);
+        char t[24];                                 /* ("BRIDGE TONE 10/18": 18 with its end; t[16] overran it) */
+        str_cpy(t, MS_NAME[sec], 16);
         str_cpy(t + str_len(t), " ", 2);
         fmt_int(t + str_len(t), (int32_t)sec + 1);
         str_cpy(t + str_len(t), "/", 2);
@@ -1033,6 +1089,9 @@ UI_SMALL static void draw_menu(void)
                 else if (i == MI_SRATE || i == MI_SFILT
 #if SMK_UAC_IN_PROBE
                          || i == MI_VINL || i == MI_VINR || i == MI_VCARR || i == MI_SPAIR || (i == MI_VMODE && hm_on)
+#if SMK_MESH_BUILD
+                         || i == MI_VPAIR
+#endif
 #ifdef SMK_HARM
                          || (i == MI_LIMIT && hm_on && lim_classic)
 #endif
@@ -1238,6 +1297,27 @@ UI_SMALL static void mi_set(uint32_t i, int32_t s)
         voc_setup = (uint8_t)(s > 0 ? (voc_setup + 1u < VSU_N ? voc_setup + 1u : voc_setup)
                                     : s < 0 ? (voc_setup ? voc_setup - 1u : 0u) : VSU_FULL);
         break;
+#if SMK_MESH_BUILD
+    case MI_VINL:                                      /* VOICE > BOTH, > VOC, > HARM, LINE, CARRIER, OFF (stops at the
+                                                        * ends); OCT+ back to VOICE > BOTH. Paired: IN 2 turns IN 1 */
+    case MI_VINR: {
+        static const uint8_t ORD[6] = {VR_VOX, VR_T3, VR_HARM, VR_T2, VR_CARR, VR_OFF};
+        uint8_t *x = i == MI_VINL || mesh_fl(MF_INPAIR) ? &voc_inl : &voc_inr;
+        uint32_t r = *x % VR_N, k = 0;
+        while (k + 1u < 6u && ORD[k] != r)
+            k++;
+        k = s > 0 ? (k + 1u < 6u ? k + 1u : k) : s < 0 ? (k ? k - 1u : 0u) : 0u;
+        *x = ORD[k];
+        if (mesh_fl(MF_INPAIR))
+            voc_inr = voc_inl;
+        break;
+    }
+    case MI_VPAIR:                                     /* right ON, left OFF; OCT+ toggles */
+        mesh_fl_set(MF_INPAIR, (int16_t)(s > 0 ? 1 : s < 0 ? 0 : !mesh_fl(MF_INPAIR)));
+        if (mesh_fl(MF_INPAIR))
+            voc_inr = voc_inl;
+        break;
+#else
     case MI_VINL:                                      /* TRACK 3, CARRIER, T1, T2, HARMONY, OFF (stops at the ends);
                                                         * OCT+ back to TRACK 3 */
     case MI_VINR: {
@@ -1254,6 +1334,7 @@ UI_SMALL static void mi_set(uint32_t i, int32_t s)
         *x = ORD[k];
         break;
     }
+#endif
     case MI_VTRL:                                      /* -18 .. +6 dB in 1 (stops at the ends); OCT+ back to 0 dB */
     case MI_VTRR: {
         int32_t v = s ? (int32_t)(voc_trim[i == MI_VTRR] % VOC_TRIM_N) + s : (int32_t)VOC_TRIM_0;

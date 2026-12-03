@@ -2142,12 +2142,19 @@ static void uin_mix(int32_t *out, uint32_t n)           /* audio.c: the monitor 
     (void)out, (void)n;
 #endif
 }
+#if SMK_MESH_BUILD
+static void mesh_vox(uint32_t n);
+#endif
 static void uin_block(uint32_t n)                       /* fx.c mix_block: the input for this block, each channel to its
                                                          * destination (smk_vocoder.h IN L / IN R) */
 {
     uin_rt_l = (uint8_t)VOC_UDST(VOC_ROUTE(voc_inl)), uin_rt_r = (uint8_t)VOC_UDST(VOC_ROUTE(voc_inr));
     uin_tg_l = VOC_TRIM_Q12[voc_trim[0] % VOC_TRIM_N], uin_tg_r = VOC_TRIM_Q12[voc_trim[1] % VOC_TRIM_N];
     uin_take(0, uin_dst[0], n);
+#if SMK_MESH_BUILD
+    if (uin_rt_l == UD_VOX || uin_rt_r == UD_VOX)
+        mesh_vox(n);                                    /* (VOICE > BOTH: to the unit heading the chain, ms_voice.c) */
+#endif
 }
 #endif
 

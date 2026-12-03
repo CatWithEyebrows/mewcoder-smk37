@@ -2,7 +2,7 @@
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
 /* Engine table: order = PRESETS browsing order (and the engine numbers of the editor protocol). */
 #include "dsp.c"
-#if BOARD_SMK37 && SMK_UAC_IN_PROBE && !SMK_UAC_PROBE
+#if BOARD_SMK37 && SMK_UAC_IN_PROBE && !SMK_UAC_PROBE && !SMK_MESH_BUILD   /* (Mesh: no CEM build, its own filters) */
 #include "smk_cem.h"            /* SMK-37, the vocoder builds: the CEM / LADDER filter, RING (cem-filter-spec.md) */
 #else
 #define SMK_CEM 0

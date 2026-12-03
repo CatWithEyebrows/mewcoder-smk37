@@ -58,7 +58,60 @@ static int32_t ms_mg(uint32_t base, uint32_t k)
 }
 
 /* once a block before track 3's voices (voice.c): the CARRIER's MG */
-static void ms_block(void) { ms_mgv = ms_ok ? ms_mg(0, 0) : 0; }
+/* what SLOOP still had on the units' tracks (mesh-audit.md L8-L10), held at nothing every block, whatever wrote it: track
+ * 3's sound edits (ENV / LFO > FLT, PIT, SHP, AMP, GLIDE, VOICE, DETUNE, its FILTER TYPE: the MS voice has its own),
+ * every track's DIST, chorus, SLICER, INSERT and FILTER, the master's DJ filter. And STEREO PAIR: IN 2 is IN 1 */
+static void ms_pins(void)
+{
+    static const uint8_t T3[] = {P_ED_FLT, P_ED_PIT, P_ED_SHP, P_LD_PIT, P_LD_FLT, P_LD_SHP, P_LD_AMP, P_GLIDE, P_DETUNE,
+                                 P_FTYPE};
+    static const uint8_t ALL[] = {P_DIST, P_CHOR, P_SLCR, P_ITYPE, P_TFLT};
+    uint32_t i, k;
+    track_t *t = &trk[VOC_TRK];
+    for (i = 0; i < sizeof T3; i++)
+        t->p[T3[i]] = 0;
+    t->p[P_VOICE] = V_POLY;
+    for (k = 0; k < NPART; k++)
+        for (i = 0; i < sizeof ALL; i++)
+            trk[k].p[ALL[i]] = 0;
+    song.g[G_FILT] = 0;
+    if (mesh_v[MID_INPAIR])
+        voc_inr = voc_inl;
+}
+static void ms_block(void)
+{
+    ms_pins();
+    ms_mgv = ms_ok ? ms_mg(0, 0) : 0;
+}
+
+static const uint8_t MF_MID[5] = {MID_VOCON, MID_HARMON, MID_CHAIN, MID_ORDER, MID_INPAIR};
+static int mesh_fl(uint32_t f) { return mesh_v[MF_MID[f % 5u]]; }
+static void mesh_fl_set(uint32_t f, int v) { mesh_v[MF_MID[f % 5u]] = (int16_t)v; }
+
+/* the global SWEEP's part of a section's (§6a): never on the CARRIER while it is the vocoder's carrier */
+static int32_t ms_gsweep(uint32_t base)
+{
+    if (base == 0u && mesh_v[MID_VOCON] && VOC_AUDIO_ON)
+        return 0;
+    return mesh_v[MID_GSWEEP];
+}
+
+/* VOICE > BOTH (usb.c uin_block, UD_VOX): the voice to the unit heading the chain (CHAIN: VOC > HARM the vocoder, HARM >
+ * VOC the harmoniser), to both in PARALLEL, to the one that is on alone; with neither on, to the vocoder's (track 3 plays
+ * it dry: VOC off) */
+static void mesh_vox(uint32_t n)
+{
+    int von = mesh_v[MID_VOCON] != 0, hon = mesh_v[MID_HARMON] != 0, par = mesh_v[MID_CHAIN] != 0, hv = mesh_v[MID_ORDER] != 0;
+    int tv = von && hon ? par || !hv : von || !hon, th = von && hon ? par || hv : hon;
+    uint32_t i;
+    for (i = 0; i < n && i < VOC_MAXN; i++) {
+        int32_t x = uin_dst[UD_VOX][i];
+        if (tv)
+            uin_dst[UD_T3][i] = (int16_t)clamp(uin_dst[UD_T3][i] + x, -32768, 32767);
+        if (th)
+            uin_dst[UD_HARM][i] = (int16_t)clamp(uin_dst[UD_HARM][i] + x, -32768, 32767);
+    }
+}
 
 /* the cut points (0 .. 128 << 8) of a 0..127 knob, a -32767..32767 MG at a 0..127 depth (+-5 octaves), an EG Q15 at
  * a depth (+8 octaves), and the SWEEP (-64..63: LP down / HP up over the whole range) */
@@ -73,7 +126,7 @@ static void ms_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vm
 {
     ms_vs_t *s = &ms_vs[(v - t->v) & (NVOICE - 1u)];
     int32_t type = ms_p(0, MID_TYPE) & 1, uni = ms_p(0, MID_UNISON) == 2 ? clamp(ms_p(0, MID_COPIES), 2, 3) : 1;
-    int32_t mg = ms_mgv, eg2 = m->envq15, sweep = ms_p(0, MID_SWEEP), vel = v->vel;
+    int32_t mg = ms_mgv, eg2 = m->envq15, sweep = clamp(ms_p(0, MID_SWEEP) + ms_gsweep(0), -64, 63), vel = v->vel;
     int32_t w1 = ms_p(0, MID_V1WAVE) & 3, w2 = ms_p(0, MID_V2WAVE) & 3, g1, g2, gn, cg, p1, p2, fm, hpc, lpc, velsc;
     uint32_t pw = (uint32_t)(0x0CCCCCCCu + (uint32_t)clamp(ms_p(0, MID_V1PW), 0, 127) * 0x01CCCCCCu);   /* 5 .. 95 % */
     uint32_t inc1[3], inc2[3], c, i, hpon;
@@ -161,7 +214,7 @@ static void ms_line(uint32_t k, int32_t *out, uint32_t n)
     if ((path != 1u && path != 2u) || !ms_ok)
         return;
     mg = ms_mg(b, 1u + (k & 1u));
-    sweep = ms_p(b, MID_SWEEP);
+    sweep = clamp(ms_p(b, MID_SWEEP) + ms_gsweep(b), -64, 63);
     type = ms_p(b, MID_TYPE) & 1;
     gi = ms_p(b, MID_EXTLVL) * 1804;        /* the track's full scale (~48000) at 20 mV: Q24 a sample, >> 15 */
     go = ms_p(b, MID_LEVEL) * 131;          /* LEVEL 100, EXT LVL 100: the filter's small-signal level the input's */

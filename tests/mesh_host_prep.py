@@ -18,6 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CAST = re.compile(r"\(\s*volatile\s+(?:const\s+)?([A-Za-z0-9_]+)\s*\*\s*\)\s*")
 ASM = re.compile(r"__asm__\s*(?:volatile\s*)?\(")
+ASM_OUT = re.compile(r'"=&?r"\s*\(\s*([A-Za-z_][A-Za-z0-9_.\->\[\]]*)\s*\)')
 
 
 def group(s, i):
@@ -62,8 +63,10 @@ def noasm(s):
             out.append(s[i:])
             return "".join(out)
         out.append(s[i:m.start()])
-        out.append("((void)0)")
-        i = group(s, m.end() - 1)
+        j = group(s, m.end() - 1)
+        outs = ASM_OUT.findall(s[m.start():j])        # (an output: zeroed, never left uninitialised, which -O1
+        out.append("((void)0)" if not outs else "(" + ", ".join("(%s) = 0" % o for o in outs) + ")")   # turns into traps)
+        i = j
 
 
 def main():

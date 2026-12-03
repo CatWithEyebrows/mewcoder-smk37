@@ -88,7 +88,15 @@ static uint8_t voc_res;
  * channels into a buffer a destination (uin_dst), summed where both go to one (both TRACK 3: L + R averaged, as
  * before). All only while AUDIO IN is on */
 enum { VSU_FULL, VSU_DRUMS, VSU_SYNTH, VSU_ALONE, VSU_N };   /* FULL, VOC + DRUMS, VOC + SYNTH, VOC ALONE */
-#if SMK_HARM_BUILD
+#if SMK_MESH_BUILD
+/* Mewcoder Mesh (mesh-audit.md §8.2, the owner 2026-12-03: each input routed on its own, every value valid): IN 1 / IN 2
+ * VOICE > VOC (VR_T3: the vocoder's modulator), LINE (VR_T2: track 2 plays it through the LINE's filters), VOICE > HARM
+ * (VR_HARM: the harmoniser's input), VOICE > BOTH (VR_VOX: whichever unit heads the chain, both in PARALLEL; mesh_vox),
+ * CARRIER (the external carrier), OFF. VR_T1 is never offered (track 1 is the harmoniser's). The values the stored
+ * routes had keep their meaning */
+enum { VR_T3, VR_CARR, VR_T1, VR_T2, VR_OFF, VR_HARM, VR_VOX, VR_N };
+enum { UD_T3, UD_CARR, UD_T1, UD_T2, UD_HARM, UD_VOX, UD_N };
+#elif SMK_HARM_BUILD
 enum { VR_T3, VR_CARR, VR_T1, VR_T2, VR_OFF, VR_HARM, VR_N };   /* IN L / IN R: TRACK 3, CARRIER, T1, T2, OFF,
                                                                * HARMONY (2026-11-12, last: the stored values kept) */
 enum { UD_T3, UD_CARR, UD_T1, UD_T2, UD_HARM, UD_N };         /* the destinations' buffers */
@@ -100,7 +108,12 @@ enum { UD_T3, UD_CARR, UD_T1, UD_T2, UD_N };
 #define UD_HARM UD_N
 #endif
 /* a route's buffer (usb.c uin_block; UD_N: none) */
+#if SMK_MESH_BUILD
+#define VOC_UDST(r) ((r) == VR_HARM ? (uint32_t)UD_HARM : (r) == VR_VOX ? (uint32_t)UD_VOX : (r) == VR_OFF ? (uint32_t)UD_N : \
+                     (uint32_t)(r))
+#else
 #define VOC_UDST(r) ((r) == VR_HARM ? (uint32_t)UD_HARM : (r) == VR_OFF ? (uint32_t)UD_N : (uint32_t)(r))
+#endif
 static uint8_t voc_setup, voc_inl, voc_inr;
 static uint8_t hm_on;                    /* HOME > HARMONY: track 1 the harmoniser (smk_harm.h; kept, project.c vocset) */
 static uint8_t voc_gdel;                 /* GATE DELAY (external carrier): 0 .. 10, x 5 ms */
@@ -125,14 +138,21 @@ static const uint16_t VOC_TRIM_Q12[VOC_TRIM_N] = {516, 579, 649, 728, 817, 917, 
                                                   2303, 2584, 2900, 3254, 3651, 4096, 4596, 5157, 5786, 6492, 7284, 8173};
 static uint8_t voc_trim[2] = {VOC_TRIM_0, VOC_TRIM_0};   /* L, R */
 static uint16_t uin_pk[2];
+#if SMK_MESH_BUILD                       /* Mesh: no SETUP (mesh-audit.md L1). Track 1 renders only as the harmoniser, track 2
+                                          * only as the LINE, the drums never: VOC ALONE's skips, whatever the input */
+#define VOC_SETUP_ON ((uint32_t)VSU_ALONE)
+#else
 #define VOC_SETUP_ON (VOC_AUDIO_ON ? voc_setup % VSU_N : (uint32_t)VSU_FULL)
+#endif
 #define VSU_UDR 8u                       /* (the drums' bit: fx.c U_DRUMS, asserted there) */
 #define VSU_SKIP(s) ((s) == VSU_DRUMS ? 3u : (s) == VSU_SYNTH ? VSU_UDR : (s) == VSU_ALONE ? 3u | VSU_UDR : 0u)
 #define VOC_ROUTE(r) (VOC_AUDIO_ON ? (r) % VR_N : (uint32_t)VR_T3)
 /* track k (0, 1) plays an input: IN L or IN R goes to it, in every SETUP (the filter build, cem-filter-spec.md §6, the
  * owner's original requirement: routing an input to a track overrides its synth; SETUP decides only which of the other
  * tracks run). T1 not while HARMONY is on: it is the harmoniser, smk_harm.h */
-#if SMK_CEM
+#if SMK_MESH_BUILD                       /* Mesh: track 2 is the LINE (an input routed LINE), track 1 never an input track */
+#define VOC_TRK_IN(k) ((k) == 1u && (VOC_ROUTE(voc_inl) == VR_T2 || VOC_ROUTE(voc_inr) == VR_T2))
+#elif SMK_CEM
 #define VOC_TRK_IN(k) (!((k) == 0u && hm_on) && (VOC_ROUTE(voc_inl) == VR_T1 + (k) || VOC_ROUTE(voc_inr) == VR_T1 + (k)))
 #else
 #define VOC_TRK_IN(k) ((VSU_SKIP(VOC_SETUP_ON) >> (k) & 1u) && !((k) == 0u && hm_on) && \
@@ -881,7 +901,12 @@ static void VOC_HQ_ATTR voc_process_hq(int32_t *b, uint32_t n)   /* (out of the 
  * (voc_fade), then switches (the vocoder starts afresh) and fades the new one in */
 /* HQ: every SETUP but FULL, and only once the units it turns off have stopped (fx.c voc_setup_block: they come back only
  * once HQ is off): the two never run together (2026-11-11: FULL's units and HQ at once, the switch broke up) */
-#define VOC_HQ_WANT(req) ((req) == 1u + VM_SAW && (VOC_SETUP_ON != VSU_FULL || voc_fullhq) && !(voc_dbg & 1u) && \
+#if SMK_MESH_BUILD                        /* (Mesh: no SETUP; HQ is QUALITY > FULL HQ's, as the owner tested Mesh 2) */
+#define VOC_HQ_SETUP voc_fullhq
+#else
+#define VOC_HQ_SETUP (VOC_SETUP_ON != VSU_FULL || voc_fullhq)
+#endif
+#define VOC_HQ_WANT(req) ((req) == 1u + VM_SAW && VOC_HQ_SETUP && !(voc_dbg & 1u) && \
                           !voc_skip_wait && \
                           !hm_on &&   /* (HARMONY: 22.05 kHz until HQ beside it is measured, harmoniser-spec.md §8) */ \
                           voc_skip == VSU_SKIP(VOC_SETUP_ON))

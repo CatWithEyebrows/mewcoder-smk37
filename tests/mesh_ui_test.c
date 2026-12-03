@@ -52,6 +52,7 @@ void isr_alnk0(void) {}
 
 /* ------------------------------------------------------------------ the unit, as main.c runs it --- */
 static uint32_t host_halves;
+static const char *host_stage = "";
 static void host_audio_half(void)                 /* one half buffer, as fm1_alnk0_irq renders it (one core) */
 {
     uint32_t b;
@@ -89,20 +90,35 @@ static void frame(void)                           /* one pass of fm1_main's loop
         }
     }
     felucca_dbg.ui_frames++;
+    host_stage = "cats_service";
     cats = cats_service();
-    if (!cats)
+    if (!cats) {
+        host_stage = "ui_input";
         ui_input();
+    }
+    host_stage = "ui_leds";
     ui_leds();
-    if (!cats)
+    if (!cats) {
+        host_stage = "smk_faders";
         smk_faders();
+    }
+    host_stage = "smk_wheels";
     smk_wheels();
+    host_stage = "padled_flush";
     padled_flush();
-    if (!cats)
+    if (!cats) {
+        host_stage = "ui_draw";
         ui_draw();
+    }
+    host_stage = "autosave_tick";
     autosave_tick();
+    host_stage = "sections_flush";
     sections_flush();
-    if (!cats_on)
+    if (!cats_on) {
+        host_stage = "ui_input";
         ui_input();
+    }
+    host_stage = "host_ms";
     host_ms(16);
 }
 static void boot(void)
@@ -136,9 +152,12 @@ static uint32_t shots;
 static char host_step[96] = "boot";
 static void host_fault(int sig)                   /* a trap (-fsanitize=bounds: a read past a table), a fault: say where */
 {
-    fprintf(stderr, "mesh: FAULT (signal %d) after the screen %u, \"%s\"\n", sig, shots, host_step);
+    fprintf(stderr, "mesh: FAULT (signal %d) after the screen %u, \"%s\", in %s\n", sig, shots, host_step, host_stage);
     exit(3);
 }
+#ifdef HOST_DBGHELP
+void host_win_init(void);                       /* (tests/mesh_host/host_win.c: a trap's function and line, Windows) */
+#endif
 static void shot(const char *name)
 {
     char fn[512];
@@ -190,6 +209,9 @@ int main(int argc, char **argv)
     uint32_t i, j;
     char n[64];
     outdir = argc > 1 ? argv[1] : "build/host";
+#ifdef HOST_DBGHELP
+    host_win_init();
+#endif
     signal(SIGILL, host_fault);
     signal(SIGSEGV, host_fault);
     signal(SIGFPE, host_fault);
@@ -231,16 +253,25 @@ int main(int argc, char **argv)
     tap(BT_FB);
     /* the knob bank (the browser) */
     tap(BT_KB); turn(3, 2); shot("knobbank-turned"); tap(BT_OCTDN); shot("knobbank-left");
-    /* the menu: GLOBE (the HOME menu), every row turned through */
-    tap(BT_GLOBE); shot("menu");
-    for (i = 0; i < 70u; i++) {
-        turn(1, 1);
-        for (j = 0; j < 6u; j++) turn(2, 1);
-        snprintf(n, sizeof n, "menu-row%02u", i);
-        if (i < 60u) shot(n);
+    /* the menu: PATCH held (HOME held), every section, then its rows turned (not SYSTEM's: CPU 1, PANEL, CLEAR) */
+    press(BT_PATCH); idle(50); release(BT_PATCH);
+    check(ui.menu == 1, "PATCH held opens the menu");
+#if SMK_MESH_BUILD
+    for (i = 0; i < MS_COUNT; i++) {
+        ui.menu_sel = MS_FIRST[i];
+        ui.force = 1;
+        snprintf(n, sizeof n, "menu-%s", MS_NAME[i]);
+        shot(n);
+        if (i > 0u && i + 1u < MS_COUNT) {         /* (not SCREEN: its COLOR and KNOB LAYOUT would change the rest) */
+            for (j = 4; j < 8u; j++) turn(j, 1);       /* (K5-K8: the rows; K2 would change the section) */
+            snprintf(n, sizeof n, "menu-%s-turned", MS_NAME[i]);
+            shot(n);
+        }
         sane(n);
     }
-    tap(BT_GLOBE);
+#endif
+    press(BT_PATCH); idle(50); release(BT_PATCH);
+    check(ui.menu == 0, "PATCH held again closes it");
     /* random use */
     for (i = 0; i < 20000u; i++) {
         uint32_t r = rnd(10);

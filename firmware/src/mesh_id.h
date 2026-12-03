@@ -57,6 +57,7 @@ enum {
     MID_RSIZE, MID_RDAMP, MID_DTIME, MID_DFDBK,            /* the FX page (today's reverb and delay, until build 3) */
     MID_DMIX, MID_HPITCH,
     MID_CHORD, MID_STRUM, MID_VLEAD,                       /* the CHORD page (SEQ MS: track 3 until build 5) */
+    MID_INPAIR,                                            /* INPUT > STEREO PAIR: IN 2 follows IN 1, one source (build 3) */
     MID_END
 };
 #define MESH_NV 256u
@@ -135,8 +136,8 @@ static const mesh_id_t MESH_MS[MID_MS_N] = {
 };
 
 static const mesh_id_t MESH_GL[MID_END - MID_GSWEEP] = {
-    GID("SWEEP", F_FILT, -64, 63, 0, G_FILT),             /* (the master's filter until the sections' sweeps, build 4:
-                                                           * after the units, so never on what feeds the vocoder) */
+    OWN("SWEEP", F_FILT, -64, 63, 0, 0),                  /* (§6a: an offset on each section's SWEEP, never on what feeds
+                                                           * the vocoder: ms_voice.c ms_gsweep. SLOOP's DJ filter is gone) */
     TPID("VOC", F_PCT, 0, 127, 100, VOC_TRK, P_LEVEL), TPID("HARM", F_PCT, 0, 127, 100, 0, P_LEVEL),   /* (the units'
                                                            * tracks' levels: the vocoder track 3, the harmoniser 1) */
     OWN("MS", F_PCT, 0, 127, 100, 0), OWN("LINE", F_PCT, 0, 127, 100, 0),
@@ -161,6 +162,7 @@ static const mesh_id_t MESH_GL[MID_END - MID_GSWEEP] = {
     GID("DLY MIX", F_PCT, 0, 127, 64, G_DMIX), I16ID("PITCH", F_BIPCT, -64, 63, 0, hm_pitch),
     {MD("CHORD", F_ENUM, 0, 5, 0, N_CHORD), MK_TP, VOC_TRK, P_CHORD, 0, 0}, TPID("STRUM", F_INT, -60, 60, 0, VOC_TRK, P_STRUM),
     {MD("VLEAD", F_ENUM, 0, 1, 0, N_ONOFF), MK_TP, VOC_TRK, P_VLEAD, 0, 0},
+    OWN("PAIR", F_ENUM, 0, 1, 0, NM_ONOFF2),
 };
 _Static_assert(sizeof MESH_GL / sizeof MESH_GL[0] == MID_END - MID_GSWEEP, "MESH_GL: one row an ID");
 
@@ -274,4 +276,5 @@ static void mesh_defaults(void)                            /* the own values to 
         if (m && (mesh_line(i) || m->kind == MK_OWN))
             mesh_v[i] = m->d.def;
     }
+    voc_inl = VR_VOX, voc_inr = VR_T2;                     /* (INPUT: IN 1 the voice to both units, IN 2 the LINE) */
 }

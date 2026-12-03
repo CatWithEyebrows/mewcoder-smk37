@@ -133,7 +133,11 @@ static struct {                                 /* the block's tail in flight (m
 #define LIM_T_SOFT 36000
 static uint8_t lim_classic;                     /* 0 SOFT, 1 CLASSIC (settings: project.c midi_part_fill) */
 #ifdef SMK_HARM
+#if SMK_MESH_BUILD
+#define LIM_CLS 0                               /* (Mesh: SOFT always, no LIMITER row: HARMONY overrode CLASSIC) */
+#else
 #define LIM_CLS (lim_classic && !hm_on)         /* HARMONY forces SOFT (harmoniser-spec.md §13d): the threshold and the knob */
+#endif
 #else
 #define LIM_CLS lim_classic
 #endif
