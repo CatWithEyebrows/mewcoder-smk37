@@ -44,6 +44,8 @@ static uint8_t smk_fpos[4], smk_flive;
 #endif
 #if SMK_CEM
 #define FB_RING 7u                              /* (what a bank is: RING whichever letter it has; the others their place) */
+#endif
+#if SMK_CEM && !SMK_MESH_BUILD
 #define FB_KIND(b) ((b) % FB_N == FB_N - 1u ? FB_RING : (b) % FB_N)
 #else
 #define FB_KIND(b) ((b) % FB_N)

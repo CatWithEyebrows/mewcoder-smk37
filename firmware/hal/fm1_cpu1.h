@@ -43,7 +43,12 @@
 
 extern void fm1_c1_entry(void);
 extern uint32_t _c1_ustack[], _c1_sstack_top[];
+#if SMK_MESH_BUILD
+#define FM1_C1_STACK_WORDS (3840u / 4u)               /* (Mewcoder Mesh: the MS voice renders on this core; fm1_cpu1.S
+                                                       * gets FM1_C1_STACK=3840 from build.py) */
+#else
 #define FM1_C1_STACK_WORDS (2816u / 4u)
+#endif
 #define FM1_C1_MARK 0x43314D4Bu                  /* "C1MK": how deep core 1's stack has gone */
 typedef struct {
     volatile uint32_t job, arg;                 /* core 0: job + 1 hands fn(arg) over */

@@ -253,7 +253,9 @@ def build_app():
     tc_all(("cc", "-c", FW / "crt0.S", "-o", OUT / "crt0.o"),
            ("cc", "-c", FW / "hal" / "fm1_vec.S", "-o", OUT / "fm1_vec.o"),
            ("cc", "-c", FW / "hal" / "fm1_isr.S", "-o", OUT / "fm1_isr.o"),
-           ("cc", "-c", FW / "hal" / "fm1_cpu1.S", "-o", OUT / "fm1_cpu1.o"),
+           ("cc", "-c", *(["-DFM1_C1_STACK=3840"] if os.environ.get("SMK_MESH_BUILD") == "1" else []),
+            FW / "hal" / "fm1_cpu1.S", "-o", OUT / "fm1_cpu1.o"),   # (Mewcoder Mesh: core 1's stack 2816 -> 3840 B,
+                                                                       # the MS voice; fm1_cpu1.h FM1_C1_STACK_WORDS)
            ("cc", *flags, "-c", FW / "src" / "felucca.c", "-o", OUT / "felucca.o"))
     elf = OUT / "felucca.elf"
     ld = FW / "app.ld"
