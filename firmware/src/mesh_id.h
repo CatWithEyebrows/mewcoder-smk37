@@ -58,6 +58,9 @@ enum {
     MID_DMIX, MID_HPITCH,
     MID_CHORD, MID_STRUM, MID_VLEAD,                       /* the CHORD page (SEQ MS: track 3 until build 5) */
     MID_INPAIR,                                            /* INPUT > STEREO PAIR: IN 2 follows IN 1, one source (build 3) */
+    MID_SMODE, MID_STIME, MID_SLOW, MID_SHIGH,             /* the FX STAGE (§11, build 3; FEEDBACK MID_DFDBK, RETURN */
+    MID_SLIM, MID_SRATE,                                   /*   MID_DMIX: mesh_stage.h) */
+    MID_RRET, MID_HREV,                                    /* the reverb's RETURN, HARM > REV */
     MID_END
 };
 #define MESH_NV 256u
@@ -91,6 +94,11 @@ static const char *const NM_ORDER[] = {"VOC>HARM", "HARM>VOC"};
 static const char *const NM_LOOPL[] = {"LOOP 32", "LOOP 16", "LOOP 8", "LOOP 4"};   /* (the punch loops there are) */
 static const char *const NM_GRID[] = {"1/4", "1/4T", "1/8", "1/8T", "1/16", "1/16T", "1/32", "1/32T", "1/64"};   /* (BEAT
                                                            * REPEAT's GRID: smk_brep.h BR_GRIDN) */
+static const char *const NM_SMODE[] = {"DELAY", "ADT", "FLANGE", "REVERSE", "REPEAT"};   /* (mesh_stage.h STG_*) */
+static const char *const NM_STIME[] = {"1/32", "1/16T", "1/16", "1/16D", "1/8T", "1/8", "1/8D", "1/4T", "1/4", "1/4D",
+                                       "1/2", "25ms", "50ms", "75ms", "100ms", "150ms", "200ms", "300ms", "400ms",
+                                       "500ms", "750ms", "1s"};
+static const char *const NM_SLIM[] = {"SAFE", "H949"};
 static const char *const NM_GPAT[] = {"1", "2", "3", "4", "5", "6", "7", "8"};
 
 #define MD(l, f, lo, hi, df, n) {l, f, lo, hi, df, n, 0}
@@ -127,7 +135,7 @@ static const mesh_id_t MESH_MS[MID_MS_N] = {
     OWN("GATE", F_ENUM, 0, 1, 0, NM_ONOFF2), OWN("PATTERN", F_ENUM, 0, 7, 0, NM_GPAT), OWN("RATE", F_PCT, 0, 127, 64, 0),
     OWN("DEPTH", F_PCT, 0, 127, 127, 0),
     TPID("LEVEL", F_PCT, 0, 127, 100, VOC_TRK, P_LEVEL), TPID("PAN", F_BIPCT, -64, 63, 0, VOC_TRK, P_PAN),
-    TPID("FX SEND", F_PCT, 0, 127, 0, VOC_TRK, P_DLY), TPID("REV SEND", F_PCT, 0, 127, 0, VOC_TRK, P_REV),
+    TPID("STG SEND", F_PCT, 0, 127, 0, VOC_TRK, P_DLY), TPID("REV SEND", F_PCT, 0, 127, 0, VOC_TRK, P_REV),
     OWN("PATH", F_ENUM, 0, 3, 0, NM_PATH), OWN("INPUT", F_ENUM, 0, 2, 1, NM_LIN), OWN("EXT LVL", F_PCT, 0, 127, 100, 0),
     OWN("VCA", F_ENUM, 0, 2, 0, NM_VCA),
     OWN("SIG LVL", F_PCT, 0, 127, 64, 0), OWN("LOW CUT", F_PCT, 0, 127, 0, 0), OWN("HIGH CUT", F_PCT, 0, 127, 127, 0),
@@ -142,15 +150,17 @@ static const mesh_id_t MESH_GL[MID_END - MID_GSWEEP] = {
                                                            * tracks' levels: the vocoder track 3, the harmoniser 1) */
     OWN("MS", F_PCT, 0, 127, 100, 0), OWN("LINE", F_PCT, 0, 127, 100, 0),
     U8ID("BYPASS", VOC_MIX_N - 1u, voc_dry, MI_VDRY), U8ID("BRIDGING", VOC_BR_N - 1u, voc_bridge, MI_VBR),
-    U8ID("ADDITION", VOC_MIX_N - 1u, voc_hf, MI_VHF), TPID("FX SEND", F_PCT, 0, 127, 0, VOC_TRK, P_DLY),
+    U8ID("ADDITION", VOC_MIX_N - 1u, voc_hf, MI_VHF), TPID("STG SEND", F_PCT, 0, 127, 0, VOC_TRK, P_DLY),
     I16ID("MIX", F_PCT, 0, 127, 64, hm_wd), I16ID("FEEDBACK", F_PCT, 0, 127, 0, hm_fb),
     {MD("VOICE IN", F_PCT, 0, 127, 100, 0), MK_U8, 0, 0, 0, (void *)&hm_send[0]}, TPID("FX SEND", F_PCT, 0, 127, 0, 0, P_DLY),
     I8ID("V1 MICRO", F_INT, -100, 100, 0, hs.mic[0]), I8ID("V2 MICRO", F_INT, -100, 100, 0, hs.mic[1]),
     I8ID("V3 MICRO", F_INT, -100, 100, 0, hs.mic[2]),
     U8ID("IN L TRIM", VOC_TRIM_N - 1u, voc_trim[0], MI_VTRL), U8ID("IN R TRIM", VOC_TRIM_N - 1u, voc_trim[1], MI_VTRR),
     OWN("DRY", F_PCT, 0, 127, 0, 0),
-    TPID("VOC>FX", F_PCT, 0, 127, 0, VOC_TRK, P_DLY), TPID("HARM>FX", F_PCT, 0, 127, 0, 0, P_DLY),
-    OWN("MS>FX", F_PCT, 0, 127, 0, 0), GID("FX RET", F_PCT, 0, 127, 64, G_DMIX),
+    TPID("VOC>STG", F_PCT, 0, 127, 0, VOC_TRK, P_DLY), TPID("HARM>FX", F_PCT, 0, 127, 0, 0, P_DLY),   /* (HARM>FX: unused
+                                                           * since build 3, the harmoniser has no stage send) */
+    TPID("VOC>REV", F_PCT, 0, 127, 0, VOC_TRK, P_REV), GID("STG RET", F_PCT, 0, 127, 64, G_DMIX),   /* (MID_SMS: was
+                                                           * MS>FX, never played; VOC and MS are one track) */
     OWN("SLOT A", F_FILT, -64, 63, 0, 0), OWN("SLOT B", F_FILT, -64, 63, 0, 0),
     GID("FADE", F_INT, 0, 15, 0, G_FXFADE), U8ID("XFADE", TPX_N - 1u, tp_xfl, MI_XFADE),
     OWN("MOTION", F_INT, 1, 16, 4, 0), OWN("UNDO", F_INT, 0, 1, 0, 0),
@@ -158,11 +168,16 @@ static const mesh_id_t MESH_GL[MID_END - MID_GSWEEP] = {
     OWN("MODE", F_ENUM, 0, 1, 0, NM_CHAIN), OWN("ORDER", F_ENUM, 0, 1, 0, NM_ORDER),
     OWN("LOOP", F_ENUM, 0, 3, 3, NM_LOOPL), OWN("GRID", F_ENUM, 0, 8, 4, NM_GRID),
     GID("REV SIZE", F_PCT, 0, 127, 64, G_RSIZE), GID("REV DAMP", F_PCT, 0, 127, 64, G_RDAMP),
-    GID("DLY TIME", F_PCT, 0, 127, 64, G_DTIME), GID("FEEDBACK", F_PCT, 0, 127, 40, G_DFDBK),
-    GID("DLY MIX", F_PCT, 0, 127, 64, G_DMIX), I16ID("PITCH", F_BIPCT, -64, 63, 0, hm_pitch),
+    GID("DLY TIME", F_INT, 0, 8, 1, G_DTIME), GID("FEEDBACK", F_PCT, 0, 127, 40, G_DFDBK),   /* (DLY TIME: SLOOP's,
+                                                           * unused since build 3: the STAGE's TIME is MID_STIME) */
+    GID("RETURN", F_PCT, 0, 127, 64, G_DMIX), I16ID("PITCH", F_BIPCT, -64, 63, 0, hm_pitch),
     {MD("CHORD", F_ENUM, 0, 5, 0, N_CHORD), MK_TP, VOC_TRK, P_CHORD, 0, 0}, TPID("STRUM", F_INT, -60, 60, 0, VOC_TRK, P_STRUM),
     {MD("VLEAD", F_ENUM, 0, 1, 0, N_ONOFF), MK_TP, VOC_TRK, P_VLEAD, 0, 0},
     OWN("PAIR", F_ENUM, 0, 1, 0, NM_ONOFF2),
+    OWN("MODE", F_ENUM, 0, 4, 0, NM_SMODE), OWN("TIME", F_ENUM, 0, 21, 8, NM_STIME),
+    OWN("LOW dB", F_INT, -12, 18, 0, 0), OWN("HIGH dB", F_INT, -12, 4, 0, 0),
+    OWN("FB LIMIT", F_ENUM, 0, 1, 0, NM_SLIM), OWN("RATE", F_PCT, 0, 127, 40, 0),
+    OWN("RETURN", F_PCT, 0, 127, 100, 0), TPID("HARM>REV", F_PCT, 0, 127, 0, 0, P_REV),
 };
 _Static_assert(sizeof MESH_GL / sizeof MESH_GL[0] == MID_END - MID_GSWEEP, "MESH_GL: one row an ID");
 
@@ -256,6 +271,10 @@ static void mesh_text(uint32_t id, char *val, uint32_t n)
         str_cpy(val, t ? t : "", n);
         return;
     }
+    if (m->d.fmt == F_ENUM && m->d.names) {              /* (whole: param_format keeps 5 letters, FLANGE, PARALLEL) */
+        str_cpy(val, m->d.names[clamp(mesh_get(id), m->d.min, m->d.max)], n);
+        return;
+    }
     param_format(&m->d, mesh_get(id), b, &unit);
     str_cpy(val, b, n);
     if (unit && *unit && str_len(val) + str_len(unit) < n)
@@ -272,7 +291,8 @@ static const uint64_t MS_LIVE_C = MSB(MID_TYPE) | MSB(MID_UNISON) | MSB(MID_COPI
     MSB(MID_FXSEND) | MSB(MID_REVSEND) | MSB(MID_SWEEP);
 static const uint64_t MS_LIVE_L = MSB(MID_TYPE) | MSB(MID_HPCUT) | MSB(MID_HPPEAK) | MSB(MID_HPMG) | MSB(MID_LPCUT) |
     MSB(MID_LPPEAK) | MSB(MID_LPMG) | MSB(MID_MGWAVE) | MSB(MID_MGFREQ) | MSB(MID_LEVEL) | MSB(MID_PATH) |
-    MSB(MID_EXTLVL) | MSB(MID_SWEEP) | MSB(MID_INPUT);
+    MSB(MID_EXTLVL) | MSB(MID_SWEEP) | MSB(MID_INPUT) | MSB(MID_FXSEND) | MSB(MID_REVSEND);   /* (the sends: T1 / T2's,
+                                                           * ms_pins) */
 static int mesh_live(uint32_t id)
 {
     const mesh_id_t *m = mesh_id(id);
@@ -281,7 +301,7 @@ static int mesh_live(uint32_t id)
     if (id < MID_LINE + MID_MS_N)
         return (int)((mesh_line(id) ? MS_LIVE_L : MS_LIVE_C) >> (id & 0x3Fu) & 1u);
     return m->kind != MK_OWN || id == MID_VOCON || id == MID_HARMON || id == MID_LOOPLEN || id == MID_BRGRID ||
-           0;
+           (id >= MID_SMODE && id <= MID_RRET);
 }
 static void mesh_defaults(void)                            /* the own values to their defaults (a new project) */
 {

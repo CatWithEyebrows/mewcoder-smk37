@@ -14,6 +14,7 @@ static struct {
     uint8_t scr;                 /* the Mesh screen up (MZ_NONE: a kept page, or none) */
     uint8_t lane;                /* HOME: the selected lane (LN_*) */
     uint8_t msp, line;           /* the MS page (0 .. 6), CARRIER 0 / LINE 1 */
+    uint8_t fxp;                 /* the FX page (0 .. 3: STAGE, STAGE 2, REVERB, SENDS; mesh-ui-spec.md §11.3) */
     uint8_t perf;                /* PARA held (or locked): MS PERFORM over the page */
     uint8_t para_dn, para_used, para_lock;
     uint32_t para_t0;
@@ -44,9 +45,26 @@ static uint8_t mz_perf_ms[8] = {MID_LPCUT, MID_LPPEAK, MID_HPCUT, MID_HPPEAK, MI
 static const char *const LANE_N[4] = {"VOC", "HARM", "MS", "PERFORM"};
 static const uint8_t LANE_Q[4][4] = {                   /* the lane's quick controls (K5-K8, §4.1) */
     {MID_VBYP, MID_VBRG, MID_VADD, MID_VFX},
-    {MID_HMIX, MID_HFB, MID_HVIN, MID_HFX},
+    {MID_HMIX, MID_HFB, MID_HVIN, MID_HREV},          /* (K8: HARM > REV, §11.3: no stage send) */
     {MID_HPCUT, MID_LPEG, MID_LINE + MID_EXTLVL, MID_FXSEND},
     {MID_PFADE, MID_PXFADE, MID_MLEN, MID_UNDO}};
+/* the FX pages' K5-K8 (§11.3): the STAGE (mesh_stage.h), the reverb, the sends (VOC / MS: track 3's; the LINE's: T2's) */
+#define MZ_FXP_N 4u
+static const char *const MZ_FXP_T[MZ_FXP_N] = {"STAGE", "STAGE 2", "REVERB", "SENDS"};
+static const uint8_t MZ_FXK[MZ_FXP_N][4] = {
+    {MID_SMODE, MID_STIME, MID_DFDBK, MID_DMIX},
+    {MID_SLOW, MID_SHIGH, MID_SLIM, MID_SRATE},
+    {MID_RSIZE, MID_RDAMP, MID_RRET, MID_HREV},
+    {MID_FXSEND, MID_LINE + MID_FXSEND, MID_REVSEND, MID_LINE + MID_REVSEND}};
+static const char *const MZ_FXL[2][MZ_FXP_N][4] = {   /* the labels: the knobs' (7), the strip's (5) */
+    {{"MODE", "TIME", "FEEDBK", "RETURN"}, {"LOW EQ", "HIGH EQ", "FB LIMIT", "RATE"}, {"SIZE", "DAMP", "RETURN", "HRM>REV"},
+     {"VOC>STG", "LIN>STG", "VOC>REV", "LIN>REV"}},
+    {{"MODE", "TIME", "FDBK", "RET"}, {"LOW", "HIGH", "LIMIT", "RATE"}, {"SIZE", "DAMP", "RET", "H>REV"},
+     {"V>STG", "L>STG", "V>REV", "L>REV"}}};
+static const char *mz_klabel(uint32_t k, const char *own, uint32_t strip)   /* K5-K8's label on an FX page */
+{
+    return mz.scr == MZ_FX && k >= 4u && !mz.perf ? MZ_FXL[strip & 1u][mz.fxp % MZ_FXP_N][k & 3u] : own;
+}
 static const char *const MSP_N[MID_PAGES_N] = {"VOICE", "OSC", "FILTERS", "ENVELOPES", "MG / PLAY", "GATE / OUT",
                                                "PATH / ESP"};
 static const char *const MSP_G[MID_PAGES_N][2] = {{"VOICE", "LEVELS"}, {"VCO 1", "VCO 2"}, {"HPF", "LPF"},
@@ -166,7 +184,7 @@ static uint32_t mz_knob_id(uint32_t k)
     case MZ_HOME: return LANE_Q[mz.lane & 3u][k - 4u];
     case MZ_MS: return (mz.line ? MID_LINE : 0u) + (mz.msp % MID_PAGES_N) * 8u + k;
     case MZ_CHORD: return k < 7u ? MID_CHORD + (k - 4u) : 0xFFu;
-    case MZ_FX: return MID_RSIZE + (k - 4u);
+    case MZ_FX: return MZ_FXK[mz.fxp % MZ_FXP_N][(k - 4u) & 3u];
     case MZ_SAVE:
     case MZ_BROWSE: return 0xFFu;
     default: return 0xFFu;
@@ -573,6 +591,8 @@ static void mesh_buttons(uint32_t *pressed, uint32_t *home)
         if (mz.scr == MZ_MS) {
             uint32_t n = mz.line ? MID_PAGES_N : MID_PAGES_N - 1u;
             mz.msp = (uint8_t)((mz.msp + n + (uint32_t)d) % n);
+        } else if (mz.scr == MZ_FX) {
+            mz.fxp = (uint8_t)((mz.fxp + MZ_FXP_N + (uint32_t)d) % MZ_FXP_N);
         } else if (mz.scr == MZ_HOME) {
             uint32_t pos = mz_at(mz.lane);              /* (mz_at is its own inverse) */
             mz.lane = (uint8_t)mz_at((pos + 4u + (uint32_t)d) % 4u);
@@ -718,7 +738,7 @@ static void mz_strip_k(uint32_t k)                      /* a knob of the Mesh's 
         else
             mesh_text(id, v, sizeof v);
     }
-    mz_cell(k, m ? m->d.label : 0, v, mz.hot_t && mz.hot == k, m && mesh_live(id));
+    mz_cell(k, m ? mz_klabel(k, m->d.label, 1) : 0, v, mz.hot_t && mz.hot == k, m && mesh_live(id));
 }
 static void mz_strip(int32_t y)
 {
@@ -945,34 +965,94 @@ static void mz_knobrow(int32_t cy)
         if (m->d.max > m->d.min)
             v = (mesh_get(id) - m->d.min) * 4096 / (m->d.max - m->d.min);
         mz_knob(cx, cy, 17, v, mz_kcol(k), live ? mz_kdim(k) : TE_G2, live);
-        mz_short(lb, m->d.label, 7u);
+        mz_short(lb, mz_klabel(k, m->d.label, 0), 8u);
         mz_fit(lb, lb, &FONT_S, 58);
         mz_ctext(cx - 30, 60, cy + 21, &FONT_S, lb, live ? C_WHITE : TE_G2);
         mesh_text(id, val, sizeof val);
-        mz_fit(val, val, &FONT_M, 52);
+        const felucca_font_t *vf = text_w(&FONT_M, val) > 52 ? &FONT_S : &FONT_M;   /* (FLANGE, REVERSE: the small type, whole) */
+        mz_fit(val, val, vf, vf == &FONT_M ? 52 : 56);
         cv_rect(cx - 28, cy + 40, 56, 18, hot ? mz_kcol(k) : live ? mz_kdim(k) : TE_G1);
-        mz_ctext(cx - 28, 56, cy + 41, &FONT_M, val, hot ? C_BLACK : live ? C_WHITE : TE_G2);
+        mz_ctext(cx - 28, 56, cy + 41 + (vf != &FONT_M) * 2, vf, val, hot ? C_BLACK : live ? C_WHITE : TE_G2);
+    }
+}
+/* STAGE 2's line: what RATE and the EQ do in this mode */
+static const char *sg_note2(void)
+{
+    uint32_t m = stg.mode % STG_NMODE;
+    return m == STG_ADT || m == STG_FLANGE ? "RATE: THE SWEEP'S SPEED" : m == STG_REPEAT ? "REPEAT: HELD, NO FEEDBACK"
+                                                                                       : "EQ + LIMIT: IN THE FEEDBACK";
+}
+/* the STAGE's picture (Â§11.3): one bar at the tempo, its beats; DELAY: the send, then the repeats fading with FEEDBACK;
+ * ADT / FLANGE: the reads' sweep at RATE; REVERSE: the backwards segments; REPEAT: the loop held. A TIME past 1 s is
+ * drawn grey and says so */
+static void mz_stage_pic(int32_t y)
+{
+    uint32_t m = stg.mode % STG_NMODE, bpm = song.g[G_BPM] > 0 ? (uint32_t)song.g[G_BPM] : 120u, bar = (uint32_t)FS * 240u / bpm;
+    uint32_t raw = stg_len_raw(stg.time % STG_TIME_N), len = stg_len(), k;
+    int32_t x0 = 8, w = 224, h = 44, g = clamp(song.g[G_DFDBK], 0, 127) * ((stg.lim & 1u) ? 323 : 246), a = 32768;
+    int past = raw > STG_MAX && m != STG_ADT && m != STG_FLANGE;
+    uint16_t c = past ? TE_G3 : TE_COL[1], cd = TE_DIM[1];
+    for (k = 0; k <= 4u; k++)                           /* the beats */
+        cv_rect(x0 + (int32_t)(k * (uint32_t)w / 4u) - (k == 4u), y, 1, h, TE_G1);
+    if (m == STG_ADT || m == STG_FLANGE) {              /* the sweep: the read's delay over the bar */
+        uint32_t inc = LFO_INC[stg.rate & 127u] * (bar / CTL / (uint32_t)w), ph = 0;
+        for (k = 0; k < (uint32_t)w; k++, ph += inc) {
+            cv_rect(x0 + (int32_t)k, y + h / 2 - (osc_sine(ph) * (h / 2 - 4) >> 15), 2, 2, c);
+            if (m == STG_ADT)
+                cv_rect(x0 + (int32_t)k, y + h / 2 - (osc_sine(ph + 0x40000000u) * (h / 2 - 4) >> 15), 1, 1, C_WHITE);
+        }
+        cv_text(x0, y + h + 4, &FONT_S, m == STG_ADT ? "TWO READS NEAR 20 / 27 MS" : "SWEPT 0.5 .. 7.5 MS", TE_G3);
+        return;
+    }
+    if (m == STG_REVERSE || m == STG_REPEAT) {          /* the segments: backwards ramps, or the one loop again */
+        uint32_t L = m == STG_REVERSE && len > STG_REV_MAX ? STG_REV_MAX : len;
+        int32_t sw = (int32_t)((uint64_t)L * (uint32_t)w / bar);
+        sw = sw < 4 ? 4 : sw;
+        for (k = 0; (int32_t)k * sw < w; k++) {
+            int32_t sx = x0 + (int32_t)k * sw, ew = w - (int32_t)k * sw, j;
+            ew = ew > sw ? sw : ew;
+            for (j = 0; j < ew; j++) {
+                int32_t hh = m == STG_REVERSE ? (h - 8) * (sw - j) / sw : (h - 8) * (k ? 2 : 3) / 3;
+                cv_rect(sx + j, y + h - 4 - hh, 1, hh, k ? cd : c);
+            }
+            cv_rect(sx, y, 1, h, C_WHITE);
+        }
+    } else {                                            /* DELAY: the send, then the repeats */
+        cv_rect(x0, y + 4, 3, h - 8, C_WHITE);
+        for (k = 1; k < 64u; k++) {
+            int32_t x = x0 + (int32_t)((uint64_t)k * len * (uint32_t)w / bar), hh;
+            a = (int32_t)(((int64_t)a * g) >> 15);
+            a = a > 32768 ? 32768 : a;
+            hh = (h - 8) * (a >> 3) / 4096;
+            if (x >= x0 + w || hh < 2)
+                break;
+            cv_rect(x, y + h - 4 - hh, 3, hh, c);
+        }
+    }
+    if (past) {
+        cv_text(x0, y + h + 4, &FONT_S, "PAST 1 S AT THIS TEMPO: PLAYS 1 S", TE_COL[3]);
+    } else {
+        char t[12];
+        uint32_t ms = len * 1000u / (uint32_t)FS;
+        str_cpy(t, "0000 MS", sizeof t);
+        t[0] = (char)('0' + ms / 1000u % 10u), t[1] = (char)('0' + ms / 100u % 10u), t[2] = (char)('0' + ms / 10u % 10u);
+        t[3] = (char)('0' + ms % 10u);
+        cv_text(x0, y + h + 4, &FONT_S, m == STG_REPEAT ? "THE LOOP HELD: NOTHING NEW IN" : t, TE_G3);
     }
 }
 static void mz_page_paint(const char *t)
 {
-    if (mz.scr == MZ_FX) {                              /* FX (s_fx): the reverb and delay's four, the sends under */
-        static const uint8_t SN[4] = {MID_SVOC, MID_SHARM, MID_SMS, MID_FXRET};
-        static const char *const SL[4] = {"VOC", "HARM", "MS", "RET"};
-        uint32_t i;
-        mz_head(t, "REVERB  DELAY");
+    if (mz.scr == MZ_FX) {                              /* FX (s_fx, §11.3): a page's four, its picture under */
+        char r[12];
+        str_cpy(r, "FX 1/4  < >", sizeof r);
+        r[3] = (char)('1' + mz.fxp % MZ_FXP_N);
+        mz_head(MZ_FXP_T[mz.fxp % MZ_FXP_N], r);
         mz_knobrow(56);
-        cv_text(4, 140, &FONT_S, "SENDS", TE_G3);
-        for (i = 0; i < 4u; i++) {                      /* (the fader bank's E: the units' colours, RET white) */
-            const mesh_id_t *m = mesh_id(SN[i]);
-            int32_t x = 48 + (int32_t)i * 48, w = 0;
-            uint16_t c = i < 3u ? mz_lc(i, 100) : TE_G4, cd = i < 3u ? mz_lc(i, 28) : TE_G1;
-            if (m && m->d.max > m->d.min)
-                w = (mesh_get(SN[i]) - m->d.min) * 44 / (m->d.max - m->d.min);
-            cv_rect(x, 140, 44, 16, cd);
-            cv_rect(x, 140, w, 16, c);
-            mz_ctext(x, 44, 158, &FONT_S, SL[i], c);
-        }
+        if (mz.fxp % MZ_FXP_N == 0u)
+            mz_stage_pic(124);
+        else
+            cv_text(4, 130, &FONT_S, mz.fxp % MZ_FXP_N == 1u ? sg_note2() : mz.fxp % MZ_FXP_N == 2u ?
+                    "THE REVERB: ITS OWN SENDS" : "VOC: THE VOC / MS TRACK", TE_G3);
     } else {                                            /* CHORD: its three */
         mz_head(t, "MS  TRACK 3");
         mz_knobrow(56);
@@ -1432,9 +1512,8 @@ static uint32_t mz_sig(void)
     }
     for (k = MID_VOCON; k <= MID_ORDER; k++)
         s = s * 31u + (uint32_t)mesh_v[k];
-    if (mz.scr == MZ_FX)                                /* (the FX page's sends) */
-        for (k = MID_SVOC; k <= MID_FXRET; k++)
-            s = s * 31u + (uint32_t)mesh_get(k);
+    if (mz.scr == MZ_FX)                                /* (the FX pages: the page, the picture's inputs) */
+        s = s * 31u + mz.fxp * 7u + (uint32_t)stg.mode * 13u + (uint32_t)stg.rate * 17u + (uint32_t)stg.lim * 19u;
     if (mz.scr == MZ_HOME) {
         mtr_update();
         s += (uint32_t)(mtr_lv[0] >> 2) * 1000373u + (uint32_t)(mtr_lv[1] >> 2) * 1000379u;

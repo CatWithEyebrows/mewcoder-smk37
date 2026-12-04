@@ -11,7 +11,7 @@ static const uint8_t MESH_FB[7][4] = {{MID_LVOC, MID_LHARM, MID_LMS, MID_LLINE},
                                       {MID_LPCUT, MID_LPPEAK, MID_LPEG, MID_HPCUT},
                                       {MID_E2ATK, MID_E2DEC, MID_E2SUS, MID_E2REL},
                                       {MID_HMIC1, MID_HMIC2, MID_HMIC3, MID_HFB},
-                                      {MID_SVOC, MID_SHARM, MID_SMS, MID_FXRET},
+                                      {MID_SVOC, MID_LINE + MID_FXSEND, MID_SMS, MID_FXRET},   /* (§11.3: VOC>STG LINE>STG VOC>REV STG RET) */
                                       {MID_TRIML, MID_TRIMR, MID_HVIN, MID_DRY},
                                       {MID_SWEEP, MID_LINE + MID_SWEEP, MID_SLOTA, MID_SLOTB}};
 static uint32_t mesh_fb_id(uint32_t b, uint32_t i)

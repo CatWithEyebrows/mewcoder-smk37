@@ -38,7 +38,11 @@ static inline void *tail_far(void *p) { void *volatile q = p; return q; }   /* (
 #define DLY_STORE DLY_LEN
 #endif
 static int16_t dly_buf[DLY_STORE] __attribute__((section(".pool")));
+#if !SMK_MESH_BUILD
 static int16_t cho_buf[CHO_LEN] __attribute__((section(".pool")));
+#else
+#define cho_buf ((int16_t *)0)                          /* (Mewcoder Mesh: no chorus, mesh-ui-spec.md §11: never run) */
+#endif
 /* the reverb: two input diffusers, then four delay lines mixed by a Hadamard matrix (a feedback delay
  * network: every echo feeds all four, so it thickens instead of ringing like a comb), damped in the
  * loop, one line slowly modulated (no metallic tone on long tails); left and right take different lines */
@@ -360,6 +364,14 @@ static uint32_t delay_samples(void)
  * are computed per block and ramped: no sine per sample */
 #define HALF0(v) ((v) >= 0 ? (v) >> 1 : -(-(v) >> 1))   /* v / 2 towards zero */
 #if SMK_VOC_LEAN
+#define FXB_LOUD(l, x) ((l) |= (uint32_t)((x) + 4) > 8u)
+#else
+#define FXB_LOUD(l, x) ((void)0)
+#endif
+#if SMK_MESH_BUILD
+#include "mesh_stage.h"                                 /* the FX STAGE in the delay's place */
+#endif
+#if SMK_VOC_LEAN
 /* the vocoder build (smk37-devtools vocoder-ui-spec.md §7): a bus (0 chorus, 1 delay, 2 reverb) is skipped for a block
  * once its input has been silent and its output quiet (|x| <= 4, -78 dB) for the whole of its line: nothing is left
  * in it to hear. Anything sent to it starts it again in that block, from what is left (inaudible); FREEZE keeps the
@@ -379,9 +391,6 @@ static void fxb_done(uint32_t b, uint32_t run, uint32_t loud, uint32_t n)
     if (run)
         fx.idle_n[b] = loud ? 0u : fx.idle_n[b] + n > FXB_LEN[b] ? FXB_LEN[b] : fx.idle_n[b] + n;
 }
-#define FXB_LOUD(l, x) ((l) |= (uint32_t)((x) + 4) > 8u)
-#else
-#define FXB_LOUD(l, x) ((void)0)
 #endif
 static TAILINL void fx_buses(const int32_t *cho_in, const int32_t *dly_in, const int32_t *rev_in, int32_t *wet_l,
                      int32_t *wet_r, uint32_t n)
@@ -400,6 +409,13 @@ static TAILINL void fx_buses(const int32_t *cho_in, const int32_t *dly_in, const
     uint32_t lc, ld, lr, rc = fxb_run(0, cho_in, n, &lc), rd = fxb_run(1, dly_in, n, &ld), rr = fxb_run(2, rev_in, n, &lr);
     if (rev_frz)
         rr = 1;                                         /* (FREEZE: the reverb holds what is in it) */
+#if SMK_MESH_BUILD
+    rc = 0;                                             /* (no chorus) */
+    stg_block();
+    if (sg.mode == STG_REPEAT)
+        rd = 1;                                         /* (REPEAT plays what it holds, nothing sent) */
+    int32_t rret = (int32_t)stg.rret * 258;             /* the reverb's RETURN */
+#endif
 #else
     const uint32_t rc = 1, rd = 1, rr = 1;
 #endif
@@ -434,7 +450,13 @@ static TAILINL void fx_buses(const int32_t *cho_in, const int32_t *dly_in, const
             FXB_LOUD(lc, yr);
         }
         /* delay with a low-passed feedback (in the middle) */
+#if SMK_MESH_BUILD
+        if (rd)
+            stg_sample(dly_in, &yl, &yr, i, &ld, dmix);
+        if (0) {
+#else
         if (rd) {
+#endif
 #if SMK_VOC_LEAN
             {   /* (positions at 44.1 kHz, a stored sample holding two: read between two, store a pair's mean) */
                 uint32_t q = fx.dly_w - dl;
@@ -515,6 +537,11 @@ static TAILINL void fx_buses(const int32_t *cho_in, const int32_t *dly_in, const
             FXB_LOUD(lr, o2);
             FXB_LOUD(lr, o3);
         }
+#if SMK_MESH_BUILD
+        if (rret < 32766) {
+            o0 = mulq15(o0, rret), o1 = mulq15(o1, rret), o2 = mulq15(o2, rret), o3 = mulq15(o3, rret);
+        }
+#endif
         wet_l[i] = yl + o0 + o2;
         wet_r[i] = yr + o1 - o3;
         rev_l[i] = o0 + o2;

@@ -216,6 +216,112 @@ static const char *const BTN_N[18] = {"knobbank", "faderbank", "left", "right", 
                                       "scale", "chord", "globe", "bt", "patch", "para", "fx", "seq", "play", "rec"};
 static uint32_t host_rng = 1;
 static uint32_t rnd(uint32_t n) { host_rng = host_rng * 1664525u + 1013904223u; return (host_rng >> 8) % n; }
+#if SMK_MESH_BUILD
+/* the FX STAGE (mesh_stage.h) on its own: an impulse into the send, the return read back (fx_buses, the reverb silent) */
+static int32_t st_l[FS * 4], st_r[FS * 4];
+static void stage_run(uint32_t mode, uint32_t time, int32_t fb, uint32_t lim, int32_t low, int32_t high, uint32_t ns,
+                      int burst)
+{
+    static int32_t zin[CTL], din[CTL], wl[CTL], wr[CTL];
+    uint32_t b, i;
+    memset(dly_buf, 0, sizeof dly_buf);
+    memset(&sg, 0, sizeof sg);
+    sg.mode = 0xFF;
+    fx.dly_w = 0, fx.dly_acc = 0, fx.idle_n[1] = 0;
+    rev_frz = 0;
+    stg.mode = (uint8_t)mode, stg.time = (uint8_t)time, stg.lim = (uint8_t)lim, stg.rate = 40, stg.rret = 100;
+    stg.low = (int8_t)low, stg.high = (int8_t)high;
+    song.g[G_DFDBK] = (int16_t)fb, song.g[G_DMIX] = 127, song.g[G_BPM] = 120;
+    for (b = 0; b * CTL < ns; b++) {
+        for (i = 0; i < CTL; i++) {
+            uint32_t t = b * CTL + i;
+            din[i] = burst ? (t < (uint32_t)burst ? (int32_t)(20000.0 * sin(t * 0.0713)) : 0) : (t == 0u ? 30000 : 0);
+        }
+        fx_buses(zin, din, zin, wl, wr, CTL);
+        for (i = 0; i < CTL && b * CTL + i < ns; i++)
+            st_l[b * CTL + i] = wl[i], st_r[b * CTL + i] = wr[i];
+    }
+}
+static uint32_t st_peak(const int32_t *x, uint32_t a, uint32_t e)   /* where |x| is largest in [a, e) */
+{
+    uint32_t i, at = a;
+    int32_t pk = -1;
+    for (i = a; i < e; i++) {
+        int32_t v = x[i] < 0 ? -x[i] : x[i];
+        if (v > pk)
+            pk = v, at = i;
+    }
+    return at;
+}
+static double st_rms(const int32_t *x, uint32_t a, uint32_t e)
+{
+    double s = 0;
+    uint32_t i;
+    for (i = a; i < e; i++)
+        s += (double)x[i] * x[i];
+    return e > a ? sqrt(s / (e - a)) : 0;
+}
+static void check(int ok, const char *what);
+static void stage_test(void)
+{
+    uint32_t len = FS / 4u, p1, p2, pa, pb, mode = sg.mode;   /* (1/8 at 120 BPM: 250 ms, TIME 5) */
+    char t[120];
+    stage_run(STG_DELAY, 5u, 80, 0, 0, 0, FS * 2u, 0);
+    p1 = st_peak(st_l, 100u, len + len / 2u), p2 = st_peak(st_l, len + len / 2u, 2u * len + len / 2u);
+    snprintf(t, sizeof t, "stage DELAY 1/8 @120: repeats at %u, %u (want %u, %u), %d then %d", p1, p2, len, 2u * len,
+             st_l[p1], st_l[p2]);
+    check(p1 + 3u >= len && p1 <= len + 3u && p2 + 6u >= 2u * len && p2 <= 2u * len + 6u &&
+          abs(st_l[p2]) < abs(st_l[p1]) && abs(st_l[p1]) > 1000, t);
+    stage_run(STG_DELAY, 21u, 60, 0, 0, 0, FS * 2u, 0);
+    p1 = st_peak(st_l, 100u, FS + FS / 2u);
+    snprintf(t, sizeof t, "stage DELAY 1 s: the repeat at %u (want %u)", p1, (uint32_t)FS);
+    check(p1 + 3u >= FS && p1 <= FS + 3u, t);
+    stage_run(STG_ADT, 0, 0, 0, 0, 0, FS / 4u, 0);
+    pa = st_peak(st_l, 100u, 3000u), pb = st_peak(st_r, 100u, 3000u);
+    snprintf(t, sizeof t, "stage ADT: L at %u, R at %u (want 750..1014, 1059..1323)", pa, pb);
+    check(pa >= 745u && pa <= 1020u && pb >= 1055u && pb <= 1330u, t);
+    stage_run(STG_FLANGE, 0, 100, 0, 0, 0, FS / 4u, 0);
+    pa = st_peak(st_l, 4u, 2000u);
+    snprintf(t, sizeof t, "stage FLANGE: the read at %u (want 22..330)", pa);
+    check(pa >= 20u && pa <= 335u, t);
+    stage_run(STG_REVERSE, 5u, 0, 0, 0, 0, FS * 2u, (int)(FS / 8u));
+    snprintf(t, sizeof t, "stage REVERSE: the burst backwards, rms %.0f over the next 0.5 s", st_rms(st_l, FS / 8u, FS / 8u + FS / 2u));
+    check(st_rms(st_l, FS / 8u, FS / 8u + FS / 2u) > 300.0, t);
+    stage_run(STG_REPEAT, 5u, 0, 0, 0, 0, FS * 3u, 0);   /* (REPEAT from silence holds silence) */
+    check(st_rms(st_l, 0, FS * 3u) == 0.0, "stage REPEAT: nothing in, nothing held");
+    {   /* REPEAT after DELAY heard a burst: the loop goes on with nothing in */
+        static int32_t zin[CTL], din[CTL], wl[CTL], wr[CTL];
+        uint32_t b, i;
+        double e = 0;
+        stage_run(STG_DELAY, 5u, 40, 0, 0, 0, FS / 2u, (int)(FS / 4u));
+        stg.mode = STG_REPEAT;
+        for (b = 0; b < (FS * 3u) / CTL; b++) {
+            fx_buses(zin, din, zin, wl, wr, CTL);
+            if (b * CTL > FS * 2u)
+                for (i = 0; i < CTL; i++) e += (double)wl[i] * wl[i];
+        }
+        e = sqrt(e / (FS - CTL));
+        snprintf(t, sizeof t, "stage REPEAT: still playing 2..3 s later, rms %.0f", e);
+        check(e > 300.0, t);
+    }
+    {   /* the loop's gain: SAFE at FEEDBACK 127 with LOW +18 dB decays; H949 at 127 holds (the knee), never grows past full */
+        double a, z;
+        stage_run(STG_DELAY, 2u, 127, 0, 18, 4, FS * 4u, (int)(FS / 2u));
+        a = st_rms(st_l, FS, FS * 2u), z = st_rms(st_l, FS * 3u, FS * 4u);
+        snprintf(t, sizeof t, "stage SAFE, FB 127, EQ +18/+4: rms %.0f at 1-2 s, %.0f at 3-4 s (decays)", a, z);
+        check(z < a * 0.7, t);
+        stage_run(STG_DELAY, 2u, 127, 1, 18, 4, FS * 4u, (int)(FS / 2u));
+        a = st_rms(st_l, FS, FS * 2u), z = st_rms(st_l, FS * 3u, FS * 4u);
+        p1 = st_peak(st_l, 0, FS * 4u);
+        snprintf(t, sizeof t, "stage H949, FB 127, EQ +18/+4: rms %.0f, %.0f; peak %d (held under 2 x 32767)", a, z, st_l[p1]);
+        check(abs(st_l[p1]) <= 65536 && z > 100.0, t);
+    }
+    memset(dly_buf, 0, sizeof dly_buf);
+    memset(&sg, 0, sizeof sg);
+    sg.mode = (uint8_t)mode;
+    fx.dly_w = 0;
+}
+#endif
 static void sane(const char *what)
 {
     if (host_lcd_bad || host_fl_bad) {
@@ -306,6 +412,39 @@ int main(int argc, char **argv)
     press(BT_NREP); idle(40); shot("noterep-held"); release(BT_NREP);
     press(BT_SCALE); idle(40); shot("scale-held"); release(BT_SCALE);
     sane("kept pages");
+    /* the FX pages (§11.3): each, K5-K8 turned; the STAGE in every mode, and a synced TIME past 1 s */
+    tap(BT_FX);
+    for (i = 0; i < 4u; i++) {
+        snprintf(n, sizeof n, "fx-%u", i + 1u);
+        shot(n);
+        for (j = 4; j < 8u; j++) turn(j, 2);
+        snprintf(n, sizeof n, "fx-%u-turned", i + 1u);
+        shot(n);
+        sane(n);
+        tap(BT_RIGHT);
+    }
+    for (i = 0; i < STG_NMODE; i++) {
+        mesh_set(MID_SMODE, (int32_t)i);
+        mesh_set(MID_STIME, i == 0u ? 10 : 8);          /* (DELAY: 1/2) */
+        song.g[G_BPM] = 120;                            /* (1/2 at 120 BPM: 1 s; 1/4 at 50 BPM past it, below) */
+        idle(2);
+        snprintf(n, sizeof n, "fx-stage-%s", NM_SMODE[i]);
+        shot(n);
+    }
+    mesh_set(MID_SMODE, 0), song.g[G_BPM] = 50;
+    idle(2);
+    shot("fx-stage-past1s");
+    song.g[G_BPM] = 120, mesh_set(MID_STIME, 8);
+    tap(BT_FX);
+    stage_test();
+    {   /* (the pages' turns and the test's settings back to the defaults: the units' levels below as before) */
+        static const uint8_t R[] = {MID_SMODE, MID_STIME, MID_SLOW, MID_SHIGH, MID_SLIM, MID_SRATE, MID_RRET, MID_HREV,
+                                    MID_DFDBK, MID_DMIX, MID_RSIZE, MID_RDAMP, MID_FXSEND, MID_REVSEND,
+                                    MID_LINE + MID_FXSEND, MID_LINE + MID_REVSEND};
+        for (i = 0; i < sizeof R; i++)
+            mesh_set(R[i], mesh_id(R[i])->d.def);
+        idle(2);
+    }
 #endif
     /* the knob bank (the browser) */
     tap(BT_KB); turn(3, 2); shot("knobbank-turned"); tap(BT_OCTDN); shot("knobbank-left");
