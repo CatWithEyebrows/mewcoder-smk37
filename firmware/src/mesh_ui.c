@@ -38,6 +38,7 @@ static struct {
 } mz __attribute__((section(".pool")));   /* (the pool: not cleared at boot, mesh_init clears it) */
 static void mz_br_turn(int32_t s);
 static void mz_save_knob(uint32_t k, int32_t s);
+static uint32_t mesh_isqrt(uint32_t x);          /* (ms_voice.c) */
 static uint8_t mz_perf_ms[8] = {MID_LPCUT, MID_LPPEAK, MID_HPCUT, MID_HPPEAK, MID_LPEG, MID_LPMG, MID_DETUNE, MID_PORTA};
 
 static const char *const LANE_N[4] = {"VOC", "HARM", "MS", "PERFORM"};
@@ -599,7 +600,7 @@ static void mesh_pads(uint32_t h)
 static int mesh_pads_taken(void) { return mesh_shown() && (mz.scr == MZ_HOME || mz.scr == MZ_BROWSE) && !mz.perf; }
 
 /* ------------------------------------------------------------------ lights --- */
-static const uint8_t LANE_RGB[4][3] = {{255, 150, 30}, {30, 204, 112}, {40, 124, 255}, {255, 60, 140}};
+static const uint8_t LANE_RGB[4][3] = {{230, 70, 200}, {70, 200, 230}, {70, 120, 230}, {250, 196, 30}};   /* (the mockups' VOC magenta, HARM cyan, MS blue, PERFORM yellow) */
 static void mesh_leds(void)
 {
     uint32_t p;
@@ -630,29 +631,62 @@ static void mz_ctext(int32_t x, int32_t w, int32_t y, const felucca_font_t *f, c
 {
     cv_text(x + (w - text_w(f, t)) / 2, y, f, t, c);
 }
-/* the eight knobs' strip (§1.7): two rows of four in the K colours, the turned one lit */
+/* the eight knobs' strip (§1.7, mesh-ui-mockups-1: knob_strip): two rows as the hardware's two groups, K1-K4 over
+ * K5-K8, each cell outlined in its knob's colour, its number and label; the knob turned lit, its value in place of the
+ * label while it is */
+#define MZ_STRIP_Y 186
+static void mz_short(char *o, const char *l, uint32_t mx)   /* a label in mx letters (5: the mockups' CUTOF, HPF, FDBK) */
+{
+    static const char *const SH[][2] = {{"LP CUT", "CUTOF"}, {"LP PEAK", "PEAK"}, {"LP MG", "MG"}, {"LP EG2", "EG 2"},
+                                        {"HP CUT", "HPF"}, {"HP PEAK", "HPK"}, {"HP EG2", "HPEG"}, {"HP MG", "HPMG"},
+                                        {"BRIDGING", "BRIDG"}, {"ADDITION", "ADD"}, {"FX SEND", "FX"},
+                                        {"VOICE IN", "VOICE"}, {"FEEDBACK", "FDBK"}, {"EXT LVL", "EXT"},
+                                        {"REV SEND", "REV"}, {"DLY TIME", "TIME"}, {"DLY MIX", "DMIX"},
+                                        {"SUSTAIN", "SUS"}, {"RELEASE", "REL"}, {"ATTACK", "ATK"}};
+    uint32_t i, k = 0;
+    if (str_len(l) <= mx) {
+        str_cpy(o, l, mx + 1u);
+        return;
+    }
+    for (i = 0; i < sizeof SH / sizeof SH[0]; i++)
+        if (str_eq(l, SH[i][0])) {
+            str_cpy(o, SH[i][1], 6);
+            return;
+        }
+    for (i = 0; l[i] && k < mx; i++)                  /* (else its letters, the spaces out) */
+        if (l[i] != ' ')
+            o[k++] = l[i];
+    o[k] = 0;
+}
 static void mz_strip(int32_t y)
 {
     uint32_t k;
+    (void)y;
     for (k = 0; k < 8u; k++) {
         uint32_t id = mz_knob_id(k);
         const mesh_id_t *m = id == 0xFFu ? 0 : mesh_id(id);
-        int32_t x = (int32_t)(k & 3u) * 60, yy = y + (int32_t)(k >> 2) * 40;
+        int32_t x = 2 + (int32_t)(k & 3u) * 60, yy = MZ_STRIP_Y + (int32_t)(k >> 2) * 26;
         int hot = mz.hot_t && mz.hot == k, live = m && mesh_live(id);
         uint16_t c = mz_kcol(k);
-        char v[16];
-        cv_rect(x + 1, yy, 58, 38, hot ? c : TE_G1);
-        cv_rect(x + 1, yy, 58, 3, c);
+        char v[16], n[2] = {(char)('1' + k), 0}, lb[6];
+        cv_rect(x, yy, 58, 24, c);                        /* (the outline: the colour, the cell inside it) */
+        cv_rect(x + 1, yy + 1, 56, 22, hot ? c : RGB(18, 18, 22));
+        cv_text(x + 3, yy + 4, &FONT_S, n, hot ? C_BLACK : c);
         if (!m) {
-            mz_ctext(x, 60, yy + 12, &FONT_S, "--", TE_G3);
+            cv_text(x + 14, yy + 4, &FONT_S, "--", TE_G3);
             continue;
         }
-        if (id == MID_UNDO)
-            str_cpy(v, "< >", sizeof v);
-        else
-            mesh_text(id, v, sizeof v);
-        mz_ctext(x, 60, yy + 4, &FONT_S, m->d.label, hot ? C_BLACK : live ? TE_G4 : TE_G2);
-        mz_ctext(x, 60, yy + 20, &FONT_S, v, hot ? C_BLACK : live ? C_WHITE : TE_G3);
+        if (hot) {
+            if (id == MID_UNDO)
+                str_cpy(v, "< >", sizeof v);
+            else
+                mesh_text(id, v, sizeof v);
+            v[5] = 0;
+            cv_text(x + 14, yy + 4, &FONT_S, v, C_BLACK);
+        } else {
+            mz_short(lb, m->d.label, 5u);
+            cv_text(x + 14, yy + 4, &FONT_S, lb, live ? C_WHITE : TE_G3);
+        }
     }
 }
 static void mz_head(const char *t, const char *r)
@@ -662,55 +696,181 @@ static void mz_head(const char *t, const char *r)
     if (r && !mz.msg_t && !ui.msg_t)
         cv_text(236 - text_w(&FONT_S, r), 4, &FONT_S, r, TE_G3);
 }
+/* a lane's meter (the mockup's bar: the lane's output, 32 .. 176) and its LEVEL (the grey bar, 186 .. 236) */
+static void mz_meter(int32_t y, int32_t pk, uint32_t lid, uint16_t c)
+{
+    int32_t w = pk > 0 ? (int32_t)(mesh_isqrt((uint32_t)pk) * 144u / 219u) : 0, lv = mesh_get(lid);   /* (a root scale: 144 at
+                                                         * the track's full scale, ~48000 = 219^2) */
+    const mesh_id_t *m = mesh_id(lid);
+    w = w > 144 ? 144 : w;
+    cv_rect(32, y, 144, 7, RGB(30, 30, 34));
+    if (w)
+        cv_rect(32, y, w, 7, c);
+    cv_rect(186, y, 50, 7, RGB(40, 40, 46));
+    if (m && m->d.max > m->d.min)
+        cv_rect(186, y, (int32_t)((lv - m->d.min) * 50 / (m->d.max - m->d.min)), 7, TE_G4);
+}
+/* HOME (mesh-ui-spec.md §2, mesh-ui-home-lanes.png): the tempo, the mode and its rate; four lanes guiding the mode -
+ * 1-2 the units in signal order (ORDER swaps them, one greys when off; the arrow: lane 1 feeds lane 2), 3 MS (the carrier
+ * and the line, the line's input level under it), 4 PERFORM; the eight knobs' strip, K5-K8 the selected lane's */
 static void mz_home_paint(void)
 {
+    static const int32_t YS[4] = {38, 72, 106, 152}, HS[4] = {32, 32, 44, 32};
     uint32_t pos;
-    char hd[24];
-    str_cpy(hd, mz_both() ? (mesh_v[MID_CHAIN] ? "PARALLEL" : "CHAIN") : mesh_v[MID_HARMON] ? "HARM" :
-                mesh_v[MID_VOCON] ? "VOC" : "MS", sizeof hd);
-    str_cpy(hd + str_len(hd), song.playing ? "  PLAY" : "  STOP", sizeof hd - str_len(hd));
-    {
-        char b[8];
+    int both = mz_both();
+    const char *md = both ? (mesh_v[MID_CHAIN] ? "PARALLEL" : "CHAIN") : mesh_v[MID_HARMON] ? "HARM" :
+                     mesh_v[MID_VOCON] ? "VOC" : "MS";
+    char b[16];
+    if (mz.msg_t || ui.msg_t) {                         /* (a message: the header's line, as before) */
+        mz_head("", 0);
+    } else {
+        int32_t x;
         fmt_int(b, song.g[G_BPM]);
-        mz_head(hd, b);
+        x = cv_text(4, 2, &FONT_L, b, C_WHITE);
+        cv_text(x + 4, 18, &FONT_S, "BPM", TE_G3);
+        if (song.playing) {                             /* (the transport: a triangle playing, a square stopped) */
+            int32_t r;
+            for (r = 0; r < 7; r++)
+                cv_rect(92, 6 + r, 2 + 2 * r, 1, C_WHITE), cv_rect(92, 20 - r, 2 + 2 * r, 1, C_WHITE);
+        } else {
+            cv_rect(92, 7, 12, 12, TE_G3);
+        }
+        cv_text(150, 2, &FONT_S, md, both ? C_WHITE : RGB(LANE_RGB[mesh_v[MID_HARMON] ? LN_HARM : mesh_v[MID_VOCON] ? LN_VOC : LN_MS][0],
+                                                          LANE_RGB[mesh_v[MID_HARMON] ? LN_HARM : mesh_v[MID_VOCON] ? LN_VOC : LN_MS][1],
+                                                          LANE_RGB[mesh_v[MID_HARMON] ? LN_HARM : mesh_v[MID_VOCON] ? LN_VOC : LN_MS][2]));
+        cv_text(150, 18, &FONT_S, "44.1 KHZ", TE_G3);
     }
     for (pos = 0; pos < 4u; pos++) {
         uint32_t ln = mz_at(pos), sel = ln == mz.lane, on = mz_unit_on(ln);
-        int32_t y = 24 + (int32_t)pos * 32 + (pos == 3u ? 14 : 0), h = pos == 2u ? 42 : 28;
+        int32_t y = YS[pos], h = HS[pos], x;
         uint16_t c = RGB(LANE_RGB[ln][0], LANE_RGB[ln][1], LANE_RGB[ln][2]);
-        cv_rect(0, y, 240, h, sel ? TE_G2 : TE_G1);
-        cv_rect(0, y, 4, h, on ? c : TE_G2);
-        cv_text(10, y + 6, &FONT_S, LANE_N[ln], on ? (sel ? C_WHITE : TE_G4) : TE_G2);
+        uint16_t cd = RGB(LANE_RGB[ln][0] / 3, LANE_RGB[ln][1] / 3, LANE_RGB[ln][2] / 3);
+        char nb[2] = {(char)('1' + pos), 0};
+        cv_rect(2, y, 25, h, !on ? (sel ? RGB(60, 60, 66) : RGB(20, 20, 22)) : sel ? c : cd);
+        cv_text(10, y + h / 2 - 8, &FONT_S, nb, on ? C_WHITE : TE_G3);
+        x = cv_text(32, y, &FONT_S, LANE_N[ln], on ? C_WHITE : TE_G3) + 8;
         if (ln == LN_VOC || ln == LN_HARM) {
-            const char *st = !on ? "OFF" : ln == LN_VOC ? (voc_mode % VM_N == VM_SAW ? "VOCODING" : "WAITING") :
-                             (hm_on ? "RUNNING" : "WAITING");
-            cv_text(96, y + 6, &FONT_S, st, on ? TE_G4 : TE_G2);
-            if (pos == 0u && mz_both() && !mesh_v[MID_CHAIN])
-                mz_ctext(200, 40, y + 18, &FONT_S, "v", C_WHITE);   /* (the chain's flow) */
+            if (!on) {
+                cv_text(x, y, &FONT_S, "OFF", TE_G3);
+            } else {
+                uint16_t vc;
+                const char *st = ln == LN_VOC ? (voc_mode % VM_N != VM_SAW ? "WAITING" : voc_fullhq ? "FULL  HQ" : "FULL")
+                                              : !hm_on ? "WAITING" : mi_value(MI_HINT, &vc);
+                cv_text(x, y, &FONT_S, st, TE_G3);
+                if (both && !mesh_v[MID_CHAIN] && ((ln == LN_VOC) == (mesh_v[MID_ORDER] == 0)))
+                    cv_text(x + text_w(&FONT_S, st) + 8, y, &FONT_S, "> 2", TE_G3);   /* (the head: into lane 2) */
+                mz_meter(y + 22, trk[ln == LN_VOC ? VOC_TRK : 0u].peak, ln == LN_VOC ? MID_LVOC : MID_LHARM, c);
+            }
+            if (pos == 0u && both && !mesh_v[MID_CHAIN]) {   /* (the chain's flow: lane 1 into lane 2) */
+                int32_t r;
+                for (r = 0; r < 5; r++)
+                    cv_rect(10 + r, y + h - 1 + r, 10 - 2 * r, 1, C_WHITE);
+            }
         } else if (ln == LN_MS) {
-            uint32_t lv;
+            uint32_t li = mesh_line_in(), ch = li == 2u ? 1u : 0u, lv, pk;   /* (the input LINE takes: the menu's) */
+            cv_text(x, y, &FONT_S, mz_pname[0][0] ? mz_pname[0] : "CARRIER", TE_G3);
+            cv_text(x + text_w(&FONT_S, mz_pname[0][0] ? mz_pname[0] : "CARRIER") + 8, y, &FONT_S, "| LINE", TE_G3);
+            mz_meter(y + 22, trk[VOC_TRK].peak, MID_LMS, c);
             mtr_update();
-            lv = mtr_lv[mesh_v[MID_LINE + MID_INPUT] == 0 ? 0u : 1u];
-            cv_text(96, y + 6, &FONT_S, "CARRIER | LINE", TE_G4);
-            cv_rect(10, y + 30, 220, 6, TE_G1);
-            cv_rect(10, y + 30, (int32_t)(lv * 220u / MTR_W), 6, RGB(40, 124, 255));
+            lv = mtr_lv[ch], pk = mtr_pk[ch];
+            cv_text(32, y + 29, &FONT_S, li == 3u ? "IN *" : li ? (ch ? "IN 2" : "IN 1") : "--", RGB(150, 110, 240));
+            cv_rect(70, y + 35, 106, 6, RGB(30, 30, 34));
+            cv_rect(70, y + 35, (int32_t)(lv * 106u / MTR_W), 6, RGB(150, 110, 240));
+            cv_rect(70 + (int32_t)(pk * 106u / MTR_W), y + 34, 2, 8, C_WHITE);   /* (the peak hold) */
         } else {
-            cv_text(96, y + 6, &FONT_S, punch.hold ? "PUNCH" : "PUNCH  MOTION", TE_G4);
+            cv_text(x, y, &FONT_S, punch.hold ? "PUNCH" : "PUNCH MOTION", TE_G3);
+            cv_rect(32, y + 22, 144, 7, RGB(30, 30, 34));
         }
     }
-    mz_strip(160);
+    mz_strip(MZ_STRIP_Y);
 }
+/* an MS-20 knob (mesh-ui-mockups-1: the panel drawn): a ring, the panel's 0..10 ticks, the pointer in its knob's colour
+ * at v (Q12 of the travel, 300 degrees) */
+static const int8_t MZ_ARC[31][2] = {{-32, 55}, {-41, 49}, {-49, 41}, {-55, 32}, {-60, 22}, {-63, 11}, {-64, 0},
+                                     {-63, -11}, {-60, -22}, {-55, -32}, {-49, -41}, {-41, -49}, {-32, -55}, {-22, -60},
+                                     {-11, -63}, {0, -64}, {11, -63}, {22, -60}, {32, -55}, {41, -49}, {49, -41},
+                                     {55, -32}, {60, -22}, {63, -11}, {64, 0}, {63, 11}, {60, 22}, {55, 32}, {49, 41},
+                                     {41, 49}, {32, 55}};   /* (cos, sin) x 64, -240 .. +60 degrees in 10 */
+static void mz_knob(int32_t cx, int32_t cy, int32_t r, int32_t v, uint16_t ring, uint16_t c)
+{
+    int32_t x = 0, y = r, d = 1 - r, k, a, ex, ey;
+    while (x <= y) {                                    /* (the ring: the midpoint circle, two pixels thick) */
+        static const int8_t O[8][2] = {{1, 1}, {1, -1}, {-1, 1}, {-1, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+        for (k = 0; k < 8; k++) {
+            int32_t px = k < 4 ? x : y, py = k < 4 ? y : x;
+            cv_pset(cx + O[k][0] * px, cy + O[k][1] * py, ring);
+            cv_pset(cx + O[k][0] * (px - (px > py)), cy + O[k][1] * (py - (py >= px)), ring);
+        }
+        if (d < 0)
+            d += 2 * x + 3;
+        else
+            d += 2 * (x - y) + 5, y--;
+        x++;
+    }
+    for (k = 0; k <= 30; k += 3)                        /* (the ticks, 0 .. 10) */
+        cv_line(cx + MZ_ARC[k][0] * (r + 3) / 64, cy + MZ_ARC[k][1] * (r + 3) / 64, cx + MZ_ARC[k][0] * (r + 5) / 64,
+                cy + MZ_ARC[k][1] * (r + 5) / 64, RGB(70, 70, 78));
+    a = clamp((v * 30 + 2048) >> 12, 0, 30);
+    ex = cx + MZ_ARC[a][0] * (r - 3) / 64, ey = cy + MZ_ARC[a][1] * (r - 3) / 64;
+    cv_line(cx, cy, ex, ey, c);
+    cv_line(cx + 1, cy, ex + 1, ey, c);
+    cv_line(cx, cy + 1, ex, ey + 1, c);
+}
+/* an MS page (mesh-ui-mockups-1, MS > VCO 1 / LPF): the section and the patch; the groups as tabs, this page's two lit;
+ * its eight controls drawn as the panel's knobs, K1-K4 over K5-K8, each labelled, its value under it, the one turned
+ * lit; dim: not built yet (mesh_live). PARA flips CARRIER / LINE, < > the pages */
 static void mz_ms_paint(void)
 {
-    char hd[24];
-    uint32_t pg = mz.msp % MID_PAGES_N;
-    str_cpy(hd, mz.line ? "LINE  " : "CARRIER  ", sizeof hd);
-    str_cpy(hd + str_len(hd), MSP_N[pg], sizeof hd - str_len(hd));
-    mz_head(hd, mesh_get((mz.line ? MID_LINE : 0u) + MID_TYPE) ? "MS-10" : "MS-20");
-    cv_text(4, 40, &FONT_L, MSP_G[pg][0], TE_COL[0]);
-    cv_text(124, 40, &FONT_L, MSP_G[pg][1], TE_COL[2]);
-    cv_text(4, 96, &FONT_S, "GREY: THE MS VOICE, BUILD 4", TE_G3);
-    mz_strip(160);
+    uint32_t pg = mz.msp % MID_PAGES_N, base = mz.line ? MID_LINE : 0u, k;
+    const char *pn = mz_pname[mz.line ? 1 : 0];
+    char r[24];
+    int32_t x;
+    str_cpy(r, mesh_get(base + MID_TYPE) ? "MS-10 " : "MS-20 ", sizeof r);
+    str_cpy(r + str_len(r), pn[0] ? pn : "", sizeof r - str_len(r));
+    mz_head(mz.line ? "LINE" : "CARRIER", r);
+    x = cv_text(4, 22, &FONT_S, "<", TE_G3) + 6;        /* (the tabs: the last group before, this page's two, the next) */
+    {
+        const char *t[4] = {MSP_G[(pg + MID_PAGES_N - 1u) % MID_PAGES_N][1], MSP_G[pg][0], MSP_G[pg][1],
+                            MSP_G[(pg + 1u) % MID_PAGES_N][0]};
+        for (k = 0; k < 4u && x < 220; k++) {
+            int32_t w = text_w(&FONT_S, t[k]);
+            if (x + w > 222)
+                break;
+            if (k == 1u || k == 2u)
+                cv_rect(x - 2, 21, w + 4, 18, RGB(60, 60, 66));
+            x = cv_text(x, 22, &FONT_S, t[k], k == 1u || k == 2u ? C_WHITE : TE_G3) + 10;
+        }
+    }
+    cv_text(228, 22, &FONT_S, ">", TE_G3);
+    for (k = 0; k < 8u; k++) {                          /* (the knobs: K1-K4 the first group, K5-K8 the second) */
+        uint32_t id = base + pg * 8u + k;
+        const mesh_id_t *m = mesh_id(id);
+        int32_t cx = 30 + (int32_t)(k & 3u) * 60, cy = 62 + (int32_t)(k >> 2) * 76, v = 0;
+        int hot = mz.hot_t && mz.hot == k, live = m && mesh_live(id);
+        uint16_t c = mz_kcol(k);
+        char val[16], lb[8];
+        if (!m)
+            continue;
+        if (m->d.max > m->d.min)
+            v = (mesh_get(id) - m->d.min) * 4096 / (m->d.max - m->d.min);
+        mz_knob(cx, cy, 14, v, live ? C_WHITE : TE_G2, live ? c : TE_G2);
+        mz_short(lb, m->d.label, 6u);
+        mz_ctext(cx - 30, 60, cy + 19, &FONT_S, lb, live ? TE_G4 : TE_G2);
+        mesh_text(id, val, sizeof val);
+        val[7] = 0;
+        if (hot)
+            cv_rect(cx - 29, cy + 35, 58, 17, c);
+        mz_ctext(cx - 30, 60, cy + 36, &FONT_S, val, hot ? C_BLACK : live ? C_WHITE : TE_G3);
+    }
+    {
+        char f[24];
+        str_cpy(f, mz.line ? "PARA: CARRIER" : "PARA: LINE", sizeof f);
+        cv_text(4, 222, &FONT_S, f, TE_G3);
+        fmt_int(f, (int32_t)pg + 1);
+        str_cpy(f + str_len(f), "/", 2);
+        fmt_int(f + str_len(f), MID_PAGES_N);
+        cv_text(236 - text_w(&FONT_S, f), 222, &FONT_S, f, TE_G3);
+    }
 }
 static void mz_perf_paint(void)
 {

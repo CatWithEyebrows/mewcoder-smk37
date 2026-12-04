@@ -258,6 +258,19 @@ int main(int argc, char **argv)
         sane(n);
     }
     /* PARA and PATCH held, the knobs turned */
+#if SMK_MESH_BUILD
+    /* the MS pages: the MS lane (pad 3), PARA opens its pages, < > through all seven, PARA to the LINE's */
+    pad_tap(2); tap(BT_PARA);
+    for (i = 0; i < 2u * MID_PAGES_N; i++) {
+        if (i == MID_PAGES_N) tap(BT_PARA);
+        if (i % 3u == 1u) turn(5, 2);
+        snprintf(n, sizeof n, "ms-%s-%u", i < MID_PAGES_N ? "carrier" : "line", i % MID_PAGES_N + 1u);
+        shot(n);
+        sane(n);
+        tap(BT_RIGHT);
+    }
+    tap(BT_PATCH);
+#endif
     press(BT_PARA); shot("para-held");
     for (j = 0; j < 8u; j++) turn(j, 5);
     shot("para-held-turned"); release(BT_PARA);

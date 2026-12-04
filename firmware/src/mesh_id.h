@@ -211,12 +211,22 @@ static void mesh_set(uint32_t id, int32_t v)
     default: *(int8_t *)m->p = (int8_t)v; break;
     }
 }
+/* the LINE's INPUT is where the menu's INPUT sends LINE (build 3: each input routed on its own), shown, never a second
+ * setting to disagree with it: bit 0 IN 1, bit 1 IN 2 */
+static uint32_t mesh_line_in(void)
+{
+    return (VOC_ROUTE(voc_inl) == VR_T2 ? 1u : 0u) | (VOC_ROUTE(voc_inr) == VR_T2 ? 2u : 0u);
+}
 /* a knob's detents (accelerated over the range, as the pages') */
 static void mesh_turn(uint32_t id, uint32_t role, int32_t s)
 {
     const mesh_id_t *m = mesh_id(id);
     if (!m)
         return;
+    if (id == MID_LINE + MID_INPUT) {                     /* (a view: the routes are the menu's) */
+        ui_say("LINE INPUT:", "MENU > INPUT");
+        return;
+    }
     mesh_set(id, mesh_get(id) + (m->d.names || m->d.max - m->d.min < 24 ? (s > 0 ? 1 : -1) : accel(role, s, m->d.max - m->d.min)));
 }
 /* a fader 0..127 onto the ID's range */
@@ -235,6 +245,11 @@ static void mesh_text(uint32_t id, char *val, uint32_t n)
     val[0] = 0;
     if (!m)
         return;
+    if (id == MID_LINE + MID_INPUT) {
+        static const char *const N[4] = {"NONE", "IN 1", "IN 2", "IN 1+2"};
+        str_cpy(val, N[mesh_line_in() & 3u], n);
+        return;
+    }
     if (!mesh_line(id) && m->kind == MK_U8 && m->mi) {
         uint16_t c;
         const char *t = mi_value(m->mi, &c);
@@ -257,7 +272,7 @@ static const uint64_t MS_LIVE_C = MSB(MID_TYPE) | MSB(MID_UNISON) | MSB(MID_COPI
     MSB(MID_FXSEND) | MSB(MID_REVSEND) | MSB(MID_SWEEP);
 static const uint64_t MS_LIVE_L = MSB(MID_TYPE) | MSB(MID_HPCUT) | MSB(MID_HPPEAK) | MSB(MID_HPMG) | MSB(MID_LPCUT) |
     MSB(MID_LPPEAK) | MSB(MID_LPMG) | MSB(MID_MGWAVE) | MSB(MID_MGFREQ) | MSB(MID_LEVEL) | MSB(MID_PATH) |
-    MSB(MID_EXTLVL) | MSB(MID_SWEEP);
+    MSB(MID_EXTLVL) | MSB(MID_SWEEP) | MSB(MID_INPUT);
 static int mesh_live(uint32_t id)
 {
     const mesh_id_t *m = mesh_id(id);
