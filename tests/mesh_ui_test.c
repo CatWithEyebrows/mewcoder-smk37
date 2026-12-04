@@ -298,7 +298,10 @@ int main(int argc, char **argv)
         tap(BT_RIGHT);
     }
     tap(BT_GLOBE);
-    pad_tap(3); pad_tap(3); shot("perform"); turn(4, 2); shot("perform-turned"); tap(BT_PATCH);
+    pad_tap(3); pad_tap(3); shot("perform"); turn(4, 2); shot("perform-turned");
+    pad(5, 100); idle(4); shot("perform-pad-held"); pad(5, 0);          /* (REVERSE held) */
+    tap(BT_RIGHT); shot("punch2"); turn(2, 2); pad_tap(4); shot("punch2-turned"); pad_tap(4);
+    pad_tap(3); pad_tap(7); sane("punch2 no drums"); tap(BT_RIGHT); tap(BT_PATCH);
     press(BT_GLOBE); idle(40); shot("globe-held"); release(BT_GLOBE);
     press(BT_NREP); idle(40); shot("noterep-held"); release(BT_NREP);
     press(BT_SCALE); idle(40); shot("scale-held"); release(BT_SCALE);

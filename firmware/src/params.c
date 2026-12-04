@@ -473,7 +473,11 @@ static const page_t PAGES[] = {
 #else
     {"DRUMS", FAM_GLO, SC_GLOBAL, GR_NONE, {G_DRCH, G_DRLVL, G_DRREV, G_DRDLY}},   /* GM kit on MIDI ch 10 */
 #endif
+#if SMK_MESH_BUILD
+    {"MIDI", FAM_GLO, SC_GLOBAL, GR_NONE, {G_CH1, G_CH2, G_CH3, 0xFF}},   /* (Mesh: no drums, no drum channel) */
+#else
     {"MIDI", FAM_GLO, SC_GLOBAL, GR_NONE, {G_CH1, G_CH2, G_CH3, G_DRCH}},   /* 2.6: each track's channel, the drums' too */
+#endif
 #if BOARD_SMK37
     {"MIDI IN/OUT", FAM_GLO, SC_GLOBAL, GR_NONE, {G_ROUTE, G_CHOTH, G_MIDI, G_BEND}},
 #else
@@ -481,7 +485,12 @@ static const page_t PAGES[] = {
                                                                            * setting in these two pages (IN and OUT on
                                                                            * SYSTEM too, the drums' channel on DRUMS) */
 #endif
+#if SMK_MESH_BUILD
+    {"MIDI 3", FAM_GLO, SC_GLOBAL, GR_NONE, {G_FXCH, 0xFF, 0xFF, G_CLKOUT}},   /* (Mesh: no drum map, no REMOTE: spec
+                                                                         * §10) */
+#else
     {"MIDI 3", FAM_GLO, SC_GLOBAL, GR_NONE, {G_FXCH, G_DRMAP, G_RMCH, G_CLKOUT}},   /* 2.7: the punch-in FX over MIDI */
+#endif
 #if !SMK_VOC_LEAN                                       /* (the vocoder build: no TEXTURE) */
     {"TEXTURE", FAM_GLO, SC_GLOBAL, GR_NONE, {G_TXSRC, G_TXLVL, G_TXTONE, G_TXMOVE}},   /* 2.6: the bed under the mix */
     {"TEXTURE 2", FAM_GLO, SC_GLOBAL, GR_NONE, {G_TXRATE, G_TXWHEN, G_TXDUCK, 0xFF}},
@@ -518,6 +527,10 @@ static int page_for_drum(const page_t *pg)
 /* a page the buttons and SELECT reach on the selected track: EDIT > FILTER (TYPE) on ANALOG only */
 static int page_shown(const page_t *pg)
 {
+#if SMK_MESH_BUILD
+    if (pg->fam == FAM_GLO && (pg->id[0] == G_DUST || pg->id[1] == G_DRLVL))
+        return 0;                                   /* (Mesh: no drums; MASTER was SLOOP's master FX and DJ filter) */
+#endif
     return pg->id[0] != P_FTYPE || (!is_drum(TSEL) && TSEL->eng_req % NENGINES == 0u);
 }
 

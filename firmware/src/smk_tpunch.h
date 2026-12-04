@@ -80,6 +80,9 @@ static const uint8_t TP_KIND_RGB[TPK_N][3] = {{255, 110, 0}, {0, 190, 255}, {40,
                                               {255, 220, 40}};
 static int tp_page_on(void) { return tp_on && stem_layout; }   /* (the UI: this page instead of the 27 keys; the
                                                          * single out keeps its own page, the rings or not) */
+/* the page the punch shows: Mesh always this one (its own punch pages, the owner 2026-12-04: never the 27 keys; the
+ * pads pick an effect as here whether the stems or the master play it) */
+static int tp_page_ui(void) { return SMK_MESH_BUILD || tp_page_on(); }
 /* the stems the punch acts on (the punch's page 2, smk37-devtools punch-page2-spec.md §2): bit 0..2 T1..T3, bit 3 the
  * drums (every drum stem); a stem off plays dry, keeps no ring and runs no tp_x, its memory the others'. All on: as
  * before. The single out (STEREO) with some off: the rhythmic punch-ins on rings of the stems chosen, the tonal ones on

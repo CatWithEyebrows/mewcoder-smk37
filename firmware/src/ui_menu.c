@@ -427,7 +427,12 @@ UI_SMALL static const char *mi_guide(uint32_t i, uint32_t line)
 #endif
     return 0;
 }
+#if SMK_MESH_BUILD
+static int ul_offered(uint32_t l) { return l == UL_STEREO || l == UL_SYNTHS; }   /* (Mesh: no drums, so no layout of
+                                                    * drum groups: DRUMS+RET and ALL DRY never offered) */
+#else
 static int ul_offered(uint32_t l) { return l < UL_N; }
+#endif
 UI_SMALL static uint32_t ul_step(uint32_t l, int32_t s)
 {
     uint32_t k, n = l % UL_N;

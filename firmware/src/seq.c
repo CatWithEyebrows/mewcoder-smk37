@@ -2272,6 +2272,8 @@ static void pg2_pad(uint32_t c, uint32_t v)             /* page 2 (smk_brep.h): 
 {
     uint32_t k = c & 3u;
     int32_t ch = song.g[G_FXCH];
+    if (SMK_MESH_BUILD && k == TRK_DRUM)
+        return;                                         /* (Mesh: no drum track) */
     if (c >= 8u && c < 12u) {                           /* bottom 1-4: the knobs' track (held: a turn sets all four) */
         if (v)
             pg2_hold |= (uint8_t)(1u << k), br_ksel = (uint8_t)k;

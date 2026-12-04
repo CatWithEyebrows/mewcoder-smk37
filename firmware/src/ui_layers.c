@@ -440,6 +440,8 @@ UI_SMALL static void layer_key(uint32_t layer, uint32_t k, uint32_t down)
     case LY_MIX:
         if (k == 1u) {                                      /* (2.6) the black key F#3: MIDI LEARN on / off */
             ml_toggle();
+        } else if (SMK_MESH_BUILD && (w == 3 || w == 7)) {
+            ;                                               /* (Mesh: no drum track to mute or solo) */
         } else if (w >= 0 && w < 4) {
             trk[w].p[P_MUTE] = (int16_t)!trk[w].p[P_MUTE];
         } else if (w >= 4 && w < 8) {
@@ -542,6 +544,38 @@ static void pg2_knobs(void)
         pg2_turn(EN_MASTER, s);
 }
 #endif
+#if SMK_MESH_BUILD
+/* the punch page's own four on the printed K5-K8 (K1-K4 PERFORM's, as every Mesh page): FADE, LOOP BACK's length, RAMP's
+ * grid, what the keys play (FX <-> a track) */
+static int32_t ly_printed(uint32_t k)
+{
+    uint32_t r;
+    for (r = 0; r < NE && knob_of(r) != k; r++)
+        ;
+    return r < NE ? panel_enc(r) : fm1_enc_take(smk_master_enc % FM1_NENC) * smk_master_dir;
+}
+static void mesh_punch_knobs(void)
+{
+    int32_t s;
+    if ((s = ly_printed(4)) != 0)
+        song.g[G_FXFADE] = (int16_t)clamp(song.g[G_FXFADE] + s, 0, 15), ui.layer_used = 1;
+    if ((s = ly_printed(5)) != 0) {
+        sq_lb = (uint8_t)clamp((int32_t)sq_lb + (s > 0 ? 1 : -1), 0, SQ_LB_N - 1);
+        sq_lb_live();
+        ui.layer_used = 1;
+    }
+    if ((s = ly_printed(6)) != 0)
+        sq_grid = (uint8_t)clamp((int32_t)sq_grid + (s > 0 ? 1 : -1), 0, SQ_GRID_N - 1), ui.layer_used = 1;
+    if ((s = ly_printed(7)) != 0) {
+        int32_t pos = pk_keys ? 1 + (int32_t)(song.sel % NTRK) : 0;
+        pos = clamp(pos + (s > 0 ? 1 : -1), 0, 3);      /* (FX, T1 .. T3: no drum track) */
+        pk_keys = (uint8_t)(pos != 0);
+        if (pos)
+            track_select((uint32_t)pos - 1u);
+        ui.layer_used = 1;
+    }
+}
+#endif
 UI_SMALL static void layer_knobs(uint32_t layer)
 {
     uint32_t k;
@@ -552,7 +586,13 @@ UI_SMALL static void layer_knobs(uint32_t layer)
         pg2_knobs();
         return;
     }
-    if (layer == LY_FX && tp_page_on()) {                /* the stem punch-in page: PRESETS LOOP BACK's length, ALGORITHM
+#if SMK_MESH_BUILD
+    if (layer == LY_FX) {
+        mesh_punch_knobs();
+        return;
+    }
+#endif
+    if (layer == LY_FX && tp_page_ui()) {                /* the stem punch-in page: PRESETS LOOP BACK's length, ALGORITHM
                                                           * RAMP's grid (row 4; the knob stops at the ends). LOOP BACK
                                                           * held: its loop takes the new length at once */
         if ((s = panel_enc(EN_PRESET)) != 0) {
@@ -578,6 +618,9 @@ UI_SMALL static void layer_knobs(uint32_t layer)
         }
     }
     for (k = 0; k < 4u; k++) {
+        if (SMK_MESH_BUILD && layer == LY_FX)
+            break;                                      /* (Mesh: K1-K4 are PERFORM's on the punch page too, and
+                                                         * SLOOP's FILTER / DUST / DUCK are gone: mesh_perf_knobs) */
         if ((s = panel_enc(EN_K1 + k)) == 0)
             continue;
         ui.layer_used = 1;
@@ -650,6 +693,8 @@ UI_SMALL static void layer_knobs(uint32_t layer)
             }
             break;
         case LY_MIX: {
+            if (SMK_MESH_BUILD && k == TRK_DRUM)
+                break;
             int16_t *lv = k == TRK_DRUM ? &song.g[G_DRLVL] : &trk[k].p[P_LEVEL];
             *lv = (int16_t)clamp(*lv + accel(EN_K1 + k, s, 127), 0, 127);
             break;
@@ -1048,6 +1093,14 @@ UI_SMALL static void layer_screen_draw(void)
     uint32_t i, layer = ui.layer, sel = song.sel;
     track_t *t = TSEL;
     uint16_t col = TE_COL[sel & 3u];
+#if SMK_MESH_BUILD
+    if (layer == LY_FX) {                               /* (Mesh: both punch pages in its own look, mesh_ui.c) */
+        layer_shown = 1;
+        pg2_vis = 0;
+        mesh_punch_draw();
+        return;
+    }
+#endif
 #if BOARD_SMK37
     if (layer == LY_FX && pg2_on) {                     /* page 2: its own screen */
         layer_shown = 1;
@@ -1130,7 +1183,7 @@ UI_SMALL static void layer_screen_draw(void)
             sub[0] = 0;                                 /* (the fade's readout, not a standing hint) */
 #endif
 #if BOARD_SMK37
-        if (tp_page_on()) {                             /* SMK-37 STEM FX: the effects on the stems, by kind */
+        if (tp_page_ui()) {                             /* SMK-37 STEM FX: the effects on the stems, by kind */
             static const char *const TSHORT[TP_PAGE_N] = {"loop 4", "loop 8", "loop16", "loop32", "stutt", "rev",
                                                           "stop", "half", "loop8t", "gate", "rewind", "freeze"};
             static const char *const LBS[SQ_LB_N] = {"2bar", "1bar", "1/2b", "1/4", "1/8", "1/16"};
@@ -1417,6 +1470,10 @@ UI_SMALL static void layer_screen_draw(void)
             tl[4 + i].fg = so ? C_BLACK : TE_G3;
             tl[4 + i].top = TE_DIM[i];
         }
+#if SMK_MESH_BUILD
+        tl[3].lab[0] = tl[7].lab[0] = 0;                /* (no drum track) */
+        tl[3].bg = tl[7].bg = TE_G1, tl[7].top = 0;
+#endif
         str_cpy(tl[8].lab, "fill", 8);                  /* key 9: held = a fill; key 10: the next bar is one */
         tl[8].bg = fill_now ? C_WHITE : TE_G1;
         tl[8].fg = fill_now ? C_BLACK : TE_G4;
@@ -1436,6 +1493,9 @@ UI_SMALL static void layer_screen_draw(void)
             fmt_int(v[i], (int32_t)lv * 100 / 127);
             ratio[i] = (int32_t)lv * 1000 / 127;
         }
+#if SMK_MESH_BUILD
+        lab[3] = "", v[3][0] = 0, ratio[3] = -1;
+#endif
         break;
     }
     case LY_SONG: {                                     /* A..D (playing lit, next one framed), store, modes */
@@ -1487,7 +1547,7 @@ UI_SMALL static void layer_screen_draw(void)
     layer_title(LAYER_NAME[layer % LY_COUNT], sub, col, &head);
     if (layer == LY_FX
 #if BOARD_SMK37
-        && !tp_page_on() && !pg2_on                     /* (the stem page, page 2: tiles of the 16) */
+        && !tp_page_ui() && !pg2_on                     /* (the stem page, page 2: tiles of the 16) */
 #endif
        )
         punch_tiles_draw(tl, &tiles);

@@ -1181,6 +1181,195 @@ static int mesh_kept_draw(void)
     cv_lc = 0;
     return 1;
 }
+/* the punch pages (FX held, or PERFORM's page; the owner 2026-12-04: "we have our own punch pages"): smk_tpunch.h's
+ * page of twelve effects + the sequencer row, and page 2, Selectable Punch In Effects (smk_brep.h), drawn in the Mesh
+ * look. The stems are the units' tracks: T1 HARM, T2 LINE, T3 the vocoder and the MS; no drum track */
+static const char *mp_stem(uint32_t q)           /* (T3: the vocoder's output while it runs, else the MS dry) */
+{
+    return q == 0u ? "HARM" : q == 1u ? "LINE" : mesh_v[MID_VOCON] ? "VOC" : "MS";
+}
+static uint16_t mp_stem_c(uint32_t q, uint32_t pct)
+{
+    return q == 1u ? mz_mix(MZ_LINE_RGB, pct) : mz_lc(q == 0u ? LN_HARM : LN_MS, pct);
+}
+static void mp_head(const char *t)
+{
+    int32_t x;
+    mz_headc(t, 0, mz_lc(LN_PERF, 100));
+    if (mz.msg_t || ui.msg_t)
+        return;
+    x = text_w(&FONT_M, t) + 16;
+    if (ly_lock != LY_PLAY) {                           /* LOCK: a white tag beside the name */
+        int32_t w = text_w(&FONT_M, "LOCK") + 10;
+        cv_rect(x, 0, w, 20, C_WHITE);
+        cv_text(x + 5, 1, &FONT_M, "LOCK", C_BLACK);
+        x += w + 6;
+    }
+    {                                                   /* what the keys play: the punch-ins, or a track */
+        char tb[3] = {'T', (char)('1' + song.sel % NTRK), 0};
+        const char *bt = pk_keys ? tb : "FX";
+        int32_t w = text_w(&FONT_M, bt) + 10;
+        cv_rect(x, 0, w, 20, pk_keys ? mp_stem_c(song.sel % 3u, 100) : TE_G4);
+        cv_text(x + 5, 1, &FONT_M, bt, C_BLACK);
+    }
+}
+static uint8_t mp_role_v[4];
+static void mp_page1(void)
+{
+    static const char *const SH[TP_PAGE_N] = {"LOOP 4", "LOOP 8", "LOOP 16", "LOOP 32", "STUTT", "REVERSE", "STOP",
+                                              "HALF", "LOOP 8T", "GATE", "REWIND", "FREEZE"};
+    static const char *const LBS[SQ_LB_N] = {"2 BAR", "1 BAR", "1/2 B", "1/4", "1/8", "1/16"};
+    static const char *const GRS[SQ_GRID_N] = {"4", "8", "16", "4.", "8.", "16."};
+    static const char *const RL[4] = {"FADE", "LOOP BK", "RAMP", "KEYS"};
+    uint32_t i;
+    char r[16];
+    r[0] = 0;
+    if (thr_req)
+        str_cpy(r, thr_req == 3u ? "REV + ECHO" : thr_req == 2u ? "ECHO THROW" : "REV THROW", sizeof r);
+    else if (sq_tempo_shown()) {
+        fmt_int(r, (int32_t)sq_tempo_shown());
+        str_cpy(r + str_len(r), " BPM", 5);
+    }
+    mp_head("PUNCH");
+    if (r[0] && !mz.msg_t && !ui.msg_t)
+        cv_text(236 - text_w(&FONT_S, r), 1, &FONT_S, r, TE_G3);
+    for (i = 0; i < 16u; i++) {                         /* the pads as they sit: four rows of four */
+        int32_t x = 2 + (int32_t)(i & 3u) * 60, y = 24 + (int32_t)(i >> 2) * 40;
+        const uint8_t *k;
+        char lb[12];
+        int on;
+        if (i >= TP_PAGE_N) {                           /* row 4: FLIP, LOOP BACK, RAMP UP / DOWN, their settings */
+            uint32_t q = i - TP_PAGE_N;
+            k = TP_KIND_RGB[TPK_SEQ];
+            on = (sq_held >> q) & 1u;
+            if (q == SQ_FLIP)
+                str_cpy(lb, "FLIP", sizeof lb);
+            else if (q == SQ_LOOPBK)
+                str_cpy(lb, "LB ", sizeof lb), str_cpy(lb + 3, LBS[sq_lb % SQ_LB_N], 6);
+            else
+                str_cpy(lb, q == SQ_UP ? "UP " : "DN ", sizeof lb), str_cpy(lb + 3, GRS[sq_grid % SQ_GRID_N], 4);
+        } else {
+            k = TP_KIND_RGB[TP_PAGE_K[i]];
+            on = punch.req == (int8_t)TP_PAGE[i];
+            str_cpy(lb, SH[i], sizeof lb);
+        }
+        cv_rect(x, y, 58, 37, on ? C_WHITE : mz_mix(k[0], k[1], k[2], 28));
+        if (!on)
+            cv_rect(x, y, 58, 3, mz_mix(k[0], k[1], k[2], 100));
+        mz_fit(lb, lb, &FONT_M, 54);
+        mz_ctext(x, 58, y + 11, &FONT_M, lb, on ? C_BLACK : C_WHITE);
+    }
+    for (i = 0; i < 4u; i++)
+        mz_strip_k(i);                                  /* K1-K4: PERFORM, as on every page */
+    for (i = 0; i < 4u; i++) {                          /* the page's four (the knob each role is on) */
+        uint32_t kk = 4u + i;
+        char v[12];
+        uint8_t now;
+        if (i == 0u)
+            fmt_int(v, song.g[G_FXFADE]), now = (uint8_t)song.g[G_FXFADE];
+        else if (i == 1u)
+            str_cpy(v, LBS[sq_lb % SQ_LB_N], sizeof v), now = sq_lb;
+        else if (i == 2u)
+            str_cpy(v, GRS[sq_grid % SQ_GRID_N], sizeof v), now = sq_grid;
+        else {
+            v[0] = pk_keys ? 'T' : 'F', v[1] = pk_keys ? (char)('1' + song.sel % NTRK) : 'X', v[2] = 0;
+            now = (uint8_t)(pk_keys ? 1u + song.sel % NTRK : 0u);
+        }
+        if (now != mp_role_v[i])
+            mp_role_v[i] = now, mz.hot = (uint8_t)kk, mz.hot_t = 40;
+        mz_cell(kk, RL[i], v, mz.hot_t && mz.hot == kk, 1);
+    }
+}
+static void mp_page2(void)
+{
+    static const char *const NAME[8] = {"INTVL", "OFFSET", "GRID", "CHANCE", "GATE", "DECAY", "PITCH", "WET/DRY"};
+    uint32_t k = br_ksel % 3u, i, all = (pg2_hold >> k) & 1u;
+    const uint8_t *s = br_s[k];
+    mp_head("REPEAT");
+    if (!mz.msg_t && !ui.msg_t) {
+        const char *tr = all ? "ALL" : mp_stem(k);
+        cv_text(236 - text_w(&FONT_M, tr), 1, &FONT_M, tr, all ? C_WHITE : mp_stem_c(k, 100));
+    }
+    for (i = 0; i < 8u; i++) {                          /* K1-K8: BEAT REPEAT's settings for that stem */
+        int32_t x = 2 + (int32_t)(i & 3u) * 60, y = 24 + (int32_t)(i >> 2) * 52;
+        uint32_t lit = PG2_K[i] == pg2_last;
+        char v[12], lb[12];
+        uint16_t fg = lit ? C_BLACK : C_WHITE;
+        pg2_val(v, PG2_K[i], s);
+        cv_rect(x, y, 58, 49, lit ? mz_kcol(i) : mz_kdim(i));
+        mz_chip(x + 2, y + 3, i, lit);
+        mz_fit(v, v, &FONT_M, 41);
+        cv_text(x + 55 - text_w(&FONT_M, v), y + 2, &FONT_M, v, fg);
+        mz_fit(lb, NAME[i], &FONT_S, 56);
+        cv_text(x + 2, y + 28, &FONT_S, lb, lit ? C_BLACK : TE_G4);
+    }
+    cv_text(4, 129, &FONT_S, "PUNCH", TE_G3);
+    cv_text(124, 129, &FONT_S, "REPEAT", TE_G3);
+    cv_text(4, 213, &FONT_S, "KNOBS SET", TE_G3);
+    cv_text(124, 213, &FONT_S, "MUTE", TE_G3);
+    for (i = 0; i < 12u; i++) {                         /* the pads: PUNCH, REPEAT over KNOBS SET, MUTE; three stems each */
+        uint32_t q = i % 3u, grp = (i / 3u) & 1u, row = i / 6u;
+        uint32_t on = (br_on >> q) & 1u, run = on && br_ready && br[q].phase;
+        int32_t x = (int32_t)grp * 121 + (int32_t)q * 40, y = 148 + (int32_t)row * 33;
+        uint16_t f = TE_G1, tc = TE_G3;
+        char lb[8];
+        if (!row && !grp && ((tp_sel >> q) & 1u))
+            f = mp_stem_c(q, 100), tc = C_BLACK;        /* PUNCH: the stem punched */
+        else if (!row && grp && (run || on))
+            f = run ? C_WHITE : mp_stem_c(q, 100), tc = C_BLACK;   /* REPEAT: on; white while it repeats */
+        else if (row && !grp && q == k)
+            f = mp_stem_c(q, 100), tc = C_BLACK;        /* KNOBS SET: this stem */
+        else if (row && grp && ((br_mute >> q) & 1u))
+            f = TE_RED, tc = C_WHITE;                   /* MUTE */
+        cv_rect(x, y, 39, 30, f);
+        mz_fit(lb, mp_stem(q), &FONT_S, 39);
+        mz_ctext(x, 39, y + 6, &FONT_S, lb, tc);
+    }
+}
+static uint32_t mp_last;
+static uint8_t mp_pg;
+static void mesh_punch_draw(void)
+{
+    uint32_t pass, i, sig = pg2_on * 7u + (ly_lock != LY_PLAY) * 13u + pk_keys * 31u + song.sel * 37u + thr_req * 41u +
+                             (uint32_t)punch.req * 43u + sq_held * 47u + sq_lb * 53u + sq_grid * 59u +
+                             (uint32_t)song.g[G_FXFADE] * 61u + sq_tempo_shown() * 67u + tp_sel * 71u + br_on * 73u +
+                             br_mute * 79u + br_ksel * 83u + pg2_hold * 89u + pg2_last * 97u + br_ready * 101u +
+                             (uint32_t)(mz.hot_t ? mz.hot + 1u : 0u) * 103u + (uint32_t)mz.msg_t * 107u +
+                             (uint32_t)ui.msg_t * 109u + str_hash(0, ui.msg);
+    if (mz.hot_t)
+        mz.hot_t--;
+    if (mz.msg_t)
+        mz.msg_t--;
+    for (i = 0; i < 4u; i++) {
+        uint32_t id = mz_knob_id(i);
+        sig = sig * 31u + (uint32_t)(id == 0xFFu ? 0 : mesh_get(id));
+    }
+    for (i = 0; i < 3u; i++)
+        sig = sig * 31u + (uint32_t)(br[i].phase != 0) + br_s[i][0] +
+              br_s[i][1] * 3u + br_s[i][2] * 5u + br_s[i][3] * 7u + br_s[i][4] * 11u + br_s[i][5] * 13u +
+              br_s[i][6] * 17u + br_s[i][7] * 19u;
+    if (ui.force || mp_pg != pg2_on + 1u) {
+        if (mp_pg == 0u)                                /* (first shown: K5-K8 as they are, none lit) */
+            mp_role_v[0] = (uint8_t)song.g[G_FXFADE], mp_role_v[1] = sq_lb, mp_role_v[2] = sq_grid,
+            mp_role_v[3] = (uint8_t)(pk_keys ? 1u + song.sel % NTRK : 0u);
+        lcd_fill(0, 0, 240, 240, C_BLACK), mp_last = sig + 1u, mp_pg = (uint8_t)(pg2_on + 1u);
+    }
+    if (sig == mp_last)
+        return;
+    mp_last = sig;
+    cv_lc = 1;
+    for (pass = 0; pass < 2u; pass++) {
+        cv_begin(240, 120, C_BLACK);
+        cv_oy = -(int32_t)(pass * 120u);
+        if (pg2_on)
+            mp_page2();
+        else
+            mp_page1();
+        cv_oy = 0;
+        cv_blit(0, pass * 120u);
+    }
+    cv_lc = 0;
+}
 static uint32_t mz_sig(void)
 {
     uint32_t k, s = mz.scr * 7u + mz.lane * 131u + mz.msp * 1009u + mz.line * 7919u + mz.perf * 104729u +

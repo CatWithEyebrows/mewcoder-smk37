@@ -75,6 +75,8 @@ static void ms_pins(void)
         for (i = 0; i < sizeof ALL; i++)
             trk[k].p[ALL[i]] = 0;
     song.g[G_FILT] = 0;
+    song.g[G_DUST] = 0, song.g[G_DUCK] = 0;          /* (SLOOP's MASTER page: gone with its page, 2026-12-04; DUCK
+                                                     * is keyed by the drum track's kick, which Mesh has not) */
     if (mesh_v[MID_INPAIR])
         voc_inr = voc_inl;
 }
