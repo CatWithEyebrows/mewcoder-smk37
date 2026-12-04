@@ -13,7 +13,8 @@ static void mesh_fix(void);                     /* the TRACKS screen never shows
 static void mesh_draw(void);
 static int mesh_left(void);
 static int mesh_kept_draw(void);
-static void mesh_punch_draw(void);               /* the punch pages (FX held / PERFORM): the effects, page 2 */                 /* the kept pages (ARP, SCALE, GLOBAL ...) in the Mesh look: 0 not one */
+static void mesh_punch_draw(void);
+static int mesh_punch_leds(void);                /* the punch pages' pad lights (0: not up) */               /* the punch pages (FX held / PERFORM): the effects, page 2 */                 /* the kept pages (ARP, SCALE, GLOBAL ...) in the Mesh look: 0 not one */
 static void mesh_buttons(uint32_t *pressed, uint32_t *home);
 static void mesh_knobs(void);
 static void mesh_perf_knobs(void);

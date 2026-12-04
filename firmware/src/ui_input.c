@@ -393,6 +393,9 @@ UI_SMALL static void ui_leds(void)
                 else
                     padled_set(c, 6, 6, 6);
             }
+#if SMK_MESH_BUILD
+        } else if (mesh_punch_leds()) {            /* (Mesh: the punch pages' lights, its palette) */
+#endif
         } else if (ui.layer == LY_FX && pg2_on) {  /* page 2: the stems punched, BEAT REPEAT, the knobs' track, MUTE */
             for (c = 0; c < NTRK; c++) {
                 if (SMK_MESH_BUILD && c == TRK_DRUM) {   /* (Mesh: no drum track: its four pads dark) */

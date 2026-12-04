@@ -628,12 +628,11 @@ static void mesh_leds(void)
         const uint8_t *c = LANE_RGB[mz_at(0)];
         padled_set(7, c[0] >> 1, c[1] >> 1, c[2] >> 1);
     }
-    {   /* the bottom row: the loops orange, tape cyan, rhythm green, BEAT REPEAT yellow, FREEZE violet; held / on full */
-        static const uint8_t BC[8][3] = {{255, 110, 0}, {0, 190, 255}, {0, 190, 255}, {0, 190, 255}, {0, 190, 255},
-                                         {40, 220, 60}, {255, 220, 40}, {190, 60, 255}};
+    {   /* the bottom row, the punch-ins: PERFORM's colour (1a), held / on 90%, else 25% */
+        const uint8_t *c = LANE_RGB[LN_PERF];
         for (p = 8; p < 16u; p++) {
-            uint32_t b = p - 8u, on = mz.pdn == b + 1u || (b == 6u && (br_on & MZ_BR)), sh = on ? 0u : 3u;
-            padled_set(p, (uint8_t)(BC[b][0] >> sh), (uint8_t)(BC[b][1] >> sh), (uint8_t)(BC[b][2] >> sh));
+            uint32_t b = p - 8u, on = mz.pdn == b + 1u || (b == 6u && (br_on & MZ_BR)), pc = on ? 90u : 25u;
+            padled_set(p, (uint8_t)(c[0] * pc / 100u), (uint8_t)(c[1] * pc / 100u), (uint8_t)(c[2] * pc / 100u));
         }
     }
 }
@@ -1188,10 +1187,24 @@ static const char *mp_stem(uint32_t q)           /* (T3: the vocoder's output wh
 {
     return q == 0u ? "HARM" : q == 1u ? "LINE" : mesh_v[MID_VOCON] ? "VOC" : "MS";
 }
-static uint16_t mp_stem_c(uint32_t q, uint32_t pct)
+static const uint8_t MP_LINE_RGB[3] = {MZ_LINE_RGB};
+static const uint8_t *mp_stem_rgb(uint32_t q)    /* a stem's UNIT colour (1a): HARM cyan, LINE violet, VOC / MS */
 {
-    return q == 1u ? mz_mix(MZ_LINE_RGB, pct) : mz_lc(q == 0u ? LN_HARM : LN_MS, pct);
+    return q == 0u ? LANE_RGB[LN_HARM] : q == 1u ? MP_LINE_RGB : LANE_RGB[mesh_v[MID_VOCON] ? LN_VOC : LN_MS];
 }
+static uint16_t mp_crust(const uint8_t *c, uint32_t pct)   /* a pad (1a): pct of its colour over Crust (17,17,27) */
+{
+    return RGB(17 + ((int32_t)c[0] - 17) * (int32_t)pct / 100, 17 + ((int32_t)c[1] - 17) * (int32_t)pct / 100,
+               27 + ((int32_t)c[2] - 27) * (int32_t)pct / 100);
+}
+static uint16_t mp_stem_c(uint32_t q, uint32_t pct) { return mp_crust(mp_stem_rgb(q), pct); }
+static void mp_pad(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)   /* a pad: a filled tile, rounded */
+{
+    cv_rect(x, y, w, h, c);
+    cv_rect(x, y, 1, 1, C_BLACK), cv_rect(x + w - 1, y, 1, 1, C_BLACK);
+    cv_rect(x, y + h - 1, 1, 1, C_BLACK), cv_rect(x + w - 1, y + h - 1, 1, 1, C_BLACK);
+}
+#define MP_PERF LANE_RGB[LN_PERF]                /* (the punch-ins are PERFORM's: its UNIT colour, Mocha Text) */
 static void mp_head(const char *t)
 {
     int32_t x;
@@ -1232,15 +1245,13 @@ static void mp_page1(void)
     }
     mp_head("PUNCH");
     if (r[0] && !mz.msg_t && !ui.msg_t)
-        cv_text(236 - text_w(&FONT_S, r), 1, &FONT_S, r, TE_G3);
+        cv_text(236 - text_w(&FONT_M, r), 1, &FONT_M, r, TE_G3);   /* (a layer's readout: Medium, 1a) */
     for (i = 0; i < 16u; i++) {                         /* the pads as they sit: four rows of four */
         int32_t x = 2 + (int32_t)(i & 3u) * 60, y = 24 + (int32_t)(i >> 2) * 40;
-        const uint8_t *k;
         char lb[12];
         int on;
         if (i >= TP_PAGE_N) {                           /* row 4: FLIP, LOOP BACK, RAMP UP / DOWN, their settings */
             uint32_t q = i - TP_PAGE_N;
-            k = TP_KIND_RGB[TPK_SEQ];
             on = (sq_held >> q) & 1u;
             if (q == SQ_FLIP)
                 str_cpy(lb, "FLIP", sizeof lb);
@@ -1249,13 +1260,11 @@ static void mp_page1(void)
             else
                 str_cpy(lb, q == SQ_UP ? "UP " : "DN ", sizeof lb), str_cpy(lb + 3, GRS[sq_grid % SQ_GRID_N], 4);
         } else {
-            k = TP_KIND_RGB[TP_PAGE_K[i]];
             on = punch.req == (int8_t)TP_PAGE[i];
             str_cpy(lb, SH[i], sizeof lb);
         }
-        cv_rect(x, y, 58, 37, on ? C_WHITE : mz_mix(k[0], k[1], k[2], 28));
-        if (!on)
-            cv_rect(x, y, 58, 3, mz_mix(k[0], k[1], k[2], 100));
+        mp_pad(x, y, 58, 37, mp_crust(MP_PERF, on ? 100u : 25u));   /* (1a: pads 25% at rest, held full, Crust
+                                                                    * text; one colour, PERFORM's: no SLOOP kinds) */
         mz_fit(lb, lb, &FONT_M, 54);
         mz_ctext(x, 58, y + 11, &FONT_M, lb, on ? C_BLACK : C_WHITE);
     }
@@ -1282,7 +1291,7 @@ static void mp_page1(void)
 }
 static void mp_page2(void)
 {
-    static const char *const NAME[8] = {"INTVL", "OFFSET", "GRID", "CHANCE", "GATE", "DECAY", "PITCH", "WET/DRY"};
+    static const char *const NAME[8] = {"INTVL", "OFFSET", "GRID", "CHANCE", "GATE", "DECAY", "PITCH", "WET"};
     uint32_t k = br_ksel % 3u, i, all = (pg2_hold >> k) & 1u;
     const uint8_t *s = br_s[k];
     mp_head("REPEAT");
@@ -1311,20 +1320,59 @@ static void mp_page2(void)
         uint32_t q = i % 3u, grp = (i / 3u) & 1u, row = i / 6u;
         uint32_t on = (br_on >> q) & 1u, run = on && br_ready && br[q].phase;
         int32_t x = (int32_t)grp * 121 + (int32_t)q * 40, y = 148 + (int32_t)row * 33;
-        uint16_t f = TE_G1, tc = TE_G3;
+        uint16_t f = mp_stem_c(q, 25u), tc = C_WHITE;  /* (1a: a pad 25% of its unit colour at rest) */
         char lb[8];
         if (!row && !grp && ((tp_sel >> q) & 1u))
-            f = mp_stem_c(q, 100), tc = C_BLACK;        /* PUNCH: the stem punched */
+            f = mp_stem_c(q, 90u), tc = C_BLACK;        /* PUNCH: the stem punched (lit, 90%) */
         else if (!row && grp && (run || on))
-            f = run ? C_WHITE : mp_stem_c(q, 100), tc = C_BLACK;   /* REPEAT: on; white while it repeats */
+            f = run ? C_WHITE : mp_stem_c(q, 90u), tc = C_BLACK;   /* REPEAT: on; Text while it repeats */
         else if (row && !grp && q == k)
-            f = mp_stem_c(q, 100), tc = C_BLACK;        /* KNOBS SET: this stem */
+            f = mp_stem_c(q, 100u), tc = C_BLACK;       /* KNOBS SET: this stem (selected: full) */
         else if (row && grp && ((br_mute >> q) & 1u))
-            f = TE_RED, tc = C_WHITE;                   /* MUTE */
-        cv_rect(x, y, 39, 30, f);
+            f = TE_COL[3], tc = C_BLACK;                /* MUTE: Peach, the warning (Red is REC / clip only) */
+        mp_pad(x, y, 39, 30, f);
         mz_fit(lb, mp_stem(q), &FONT_S, 39);
         mz_ctext(x, 39, y + 6, &FONT_S, lb, tc);
     }
+}
+static void mp_led(uint32_t p, const uint8_t *c, uint32_t pct)
+{
+    padled_set(p, (uint8_t)(c[0] * pct / 100u), (uint8_t)(c[1] * pct / 100u), (uint8_t)(c[2] * pct / 100u));
+}
+/* the pads' lights on the punch pages, as the screen draws them (1a: lit 90%, unlit 25%) */
+static int mesh_punch_leds(void)
+{
+    static const uint8_t PEACH[3] = {250, 179, 135};
+    uint32_t c;
+    if (ui.layer != LY_FX)
+        return 0;
+    if (!pg2_on) {
+        for (c = 0; c < 16u; c++) {
+            int on = c >= TP_PAGE_N ? (int)((sq_held >> (c - TP_PAGE_N)) & 1u) : punch.req == (int8_t)TP_PAGE[c];
+            mp_led(c, MP_PERF, on ? 90u : 25u);
+        }
+        return 1;
+    }
+    for (c = 0; c < 4u; c++) {                          /* page 2: PUNCH, REPEAT / KNOBS SET, MUTE (no drum column) */
+        const uint8_t *s;
+        int on = (br_on >> c) & 1u, run = on && br_ready && br[c].phase;
+        if (c == TRK_DRUM) {
+            padled_set(c, 0, 0, 0), padled_set(4u + c, 0, 0, 0), padled_set(8u + c, 0, 0, 0), padled_set(12u + c, 0, 0, 0);
+            continue;
+        }
+        s = mp_stem_rgb(c);
+        mp_led(c, s, (tp_sel >> c) & 1u ? 90u : 25u);
+        if (run)
+            mp_led(4u + c, MP_PERF, 90u);
+        else
+            mp_led(4u + c, s, on ? 90u : 25u);
+        mp_led(8u + c, s, c == br_ksel ? 90u : 25u);
+        if ((br_mute >> c) & 1u)
+            mp_led(12u + c, PEACH, 90u);
+        else
+            mp_led(12u + c, s, 25u);
+    }
+    return 1;
 }
 static uint32_t mp_last;
 static uint8_t mp_pg;
