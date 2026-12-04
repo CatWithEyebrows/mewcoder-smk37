@@ -1082,11 +1082,9 @@ UI_SMALL static void layer_tap(uint32_t layer)
             rec_toggle();
         return;
     case LY_ROLL:                                         /* NOTE REPEAT tapped: HARMONY's REPEAT while it runs */
-        if (hm_on) {
+        if (hm_on) {                                      /* (HARMONY off: nothing; no message, the owner 2026-12-04) */
             hm.rep = (uint8_t)!hm.rep;
             ui_message(hm.rep ? "REPEAT ON" : "REPEAT OFF");
-        } else {
-            ui_message("SEQ FX: NEXT BUILD");
         }
         return;
     case LY_STEP:                                         /* SEQ tapped: STEPS latched (a tap again: closed) */

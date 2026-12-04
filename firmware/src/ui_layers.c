@@ -765,6 +765,23 @@ UI_SMALL static void punch_tiles_draw(const tile_t *tl, uint32_t *cache)
     }
 }
 
+#if SMK_MESH_BUILD
+static void mz_fit_s(char *o, const char *t, int32_t w)   /* t cut to w pixels of FONT_S, at the last whole word */
+{
+    uint32_t n;
+    str_cpy(o, t, 40);
+    n = str_len(o);
+    if (text_w(&FONT_S, o) <= w)
+        return;
+    while (n && text_w(&FONT_S, o) > w) {
+        while (n && o[n - 1u] != ' ')
+            n--;
+        while (n && o[n - 1u] == ' ')
+            n--;
+        o[n] = 0;
+    }
+}
+#endif
 static char hdr_r[12] = "";                              /* (2.7.2) a value shown top right of a layer's header (FX: the fade) */
 UI_SMALL static void layer_title(const char *name, const char *sub, uint16_t col, uint32_t *cache)
 {
@@ -780,8 +797,49 @@ UI_SMALL static void layer_title(const char *name, const char *sub, uint16_t col
         return;
     *cache = sig;
     cv_begin(240, 40, C_BLACK);
+#if SMK_MESH_BUILD
+    {   /* (mesh-ui-spec.md 1a) the name a tag in the layer's colour, LOCK a white tag beside it, the readout right
+         * (Medium, its label Regular), the sub line (or a message) under them */
+        const char *v = hdr_r, *p;
+        int32_t x = (int32_t)text_w(&FONT_M, name) + 10;
+        char lab[12];
+        cv_rect(0, 0, x, 20, col);
+        cv_text(5, 1, &FONT_M, name, C_BLACK);
+        if (locked) {
+            int32_t w = (int32_t)text_w(&FONT_M, "LOCK") + 10;
+            cv_rect(x + 4, 0, w, 20, C_WHITE);
+            cv_text(x + 9, 1, &FONT_M, "LOCK", C_BLACK);
+            x += w + 4;
+        }
+        if (ui.layer == LY_FX) {                          /* the punch page: what the keys play (K5) */
+            char tb[3] = {'T', (char)('1' + song.sel % NTRK), 0};
+            const char *bt = pk_keys ? tb : "FX";
+            int32_t w = (int32_t)text_w(&FONT_M, bt) + 10;
+            cv_rect(x + 4, 0, w, 20, pk_keys ? TE_COL[song.sel & 3u] : TE_G4);
+            cv_text(x + 9, 1, &FONT_M, bt, C_BLACK);
+        }
+        if (hdr_r[0]) {
+            int32_t w;
+            for (p = hdr_r; *p; p++)
+                if (*p == ' ')
+                    v = p + 1;
+            str_cpy(lab, hdr_r, v > hdr_r ? (uint32_t)(v - hdr_r) : 1u);
+            w = (int32_t)text_w(&FONT_M, v);
+            cv_text(236 - w, 1, &FONT_M, v, col);
+            if (lab[0])
+                cv_text(236 - w - 5 - (int32_t)text_w(&FONT_S, lab), 1, &FONT_S, lab, TE_G3);
+        }
+        {
+            char sb[40];
+            mz_fit_s(sb, ui.msg_t ? ui.msg : sub, 232);
+            cv_text(4, 21, ui.msg_t ? &FONT_M : &FONT_S, sb, ui.msg_t ? C_WHITE : TE_G3);
+        }
+    }
+#else
     cv_text(4, 2, &FONT_L, name, col);
-#if BOARD_SMK37
+#endif
+#if SMK_MESH_BUILD
+#elif BOARD_SMK37
     {   /* the line beside the name stops short of the readout (2026-11-11: the stem punch-in page's ran under FADE) */
         const char *t = ui.msg_t ? ui.msg : sub, *p;
         int32_t xs = 4 + (int32_t)text_w(&FONT_L, name) + 10, xr = 240, w;
@@ -812,7 +870,8 @@ UI_SMALL static void layer_title(const char *name, const char *sub, uint16_t col
 #else
     cv_text(4 + text_w(&FONT_L, name) + 10, 18, &FONT_S, ui.msg_t ? ui.msg : sub, ui.msg_t ? C_WHITE : TE_G3);
 #endif
-#if BOARD_SMK37
+#if SMK_MESH_BUILD
+#elif BOARD_SMK37
     /* SMK-37: the readout (FX: the fade) large in the layer's colour, its label small beside it, and LOCK a badge at the
      * top centre, so a locked layer still shows the readout (the owner: the fade was too easy to miss under LOCK) */
     if (hdr_r[0]) {

@@ -250,7 +250,11 @@ static const param_desc_t *fb_text(uint32_t b, uint32_t i, char *lab, char *v2, 
     const param_desc_t *d = fb_param(b, i, vp);
     uint32_t id = mesh_fb_id(b, i);
     str_cpy(lab, d->label, 10);
-    mesh_text(id, v2, 20);
+    {
+        char t[20];
+        mesh_text(id, t, sizeof t);
+        mi_units(t, v2, 20);                           /* (dB, Hz, ms in their case) */
+    }
     if (!mesh_live(id) && str_len(v2) + 2u < 20u)
         str_cpy(v2 + str_len(v2), " *", 20 - str_len(v2));   /* (* : kept, not sounding until its build) */
     return d;
@@ -377,6 +381,55 @@ static void fb_draw(void)
         return;
     }
     shown = sig;
+#if SMK_MESH_BUILD
+    for (half = 0; half < 2u; half++) {             /* (mesh-ui-spec.md 1a: the title a tag, the banks filled tabs, the
+                                                     * faders tiles in their knob colours, the bar their position) */
+        cv_begin(240, 120, C_BLACK);
+        cv_oy = -(int32_t)(half * 120u);
+        cv_rect(0, 0, text_w(&FONT_M, "FADER BANK") + 10, 20, TE_G4);
+        cv_text(5, 1, &FONT_M, "FADER BANK", C_BLACK);
+        cv_text(236 - text_w(&FONT_S, "< >  BANK"), 1, &FONT_S, "< >  BANK", TE_G3);
+        for (i = 0; i < nb; i++) {                 /* the banks: A-G, the open one lit, its name under */
+            int32_t bw = (int32_t)(240u / nb), x = (int32_t)i * bw + 2 + (int32_t)(240u % nb) / 2, on = i == b;
+            char l[2] = {(char)('A' + i), 0};
+            cv_rect(x, 24, bw - 4, 36, on ? C_WHITE : TE_G1);
+            cv_text(x + (bw - 4) / 2 - text_w(&FONT_L, l) / 2, 25, &FONT_L, l, on ? C_BLACK : TE_G3);
+        }
+        cv_text(4, 63, &FONT_M, FB_NAME[FB_KIND(b)], C_WHITE);
+        for (i = 0; i < 4u; i++) {
+            int32_t y = 86 + (int32_t)i * 38, w;
+            char lab[10], v2[20];
+            const param_desc_t *d = fb_text(b, i, lab, v2, &vp);
+            char f[2] = {(char)('1' + i), 0};
+            int32_t none = d == &FB_NONE, live = (smk_flive >> i) & 1u, t = clamp(*vp - d->min, 0, 127),
+                    up = smk_fpos[i] < t, k;
+            cv_rect(0, y, 240, 35, none ? TE_G1 : TE_DIM[i]);
+            if (none) {                            /* (the chip: live, its colour; waiting, amber and an arrow the
+                                                    * way to move the fader to the value the bank holds) */
+                cv_rect(4, y + 3, 13, 18, TE_G2);
+                cv_text(4 + (13 - text_w(&FONT_M, f)) / 2, y + 3, &FONT_M, f, TE_G1);
+            } else if (live) {
+                cv_rect(4, y + 3, 13, 18, TE_COL[i]);
+                cv_text(4 + (13 - text_w(&FONT_M, f)) / 2, y + 3, &FONT_M, f, C_BLACK);
+            } else {
+                cv_rect(4, y + 3, 13, 18, C_AMB);
+                for (k = 0; k < 5; k++)
+                    cv_rect(10 - k, up ? y + 8 + k : y + 16 - k, 2 * k + 1, 1, C_BLACK);
+            }
+            cv_text(22, y + 3, &FONT_S, lab, none ? TE_G2 : C_WHITE);
+            cv_text(236 - text_w(&FONT_M, v2), y + 3, &FONT_M, v2, none ? TE_G2 : C_WHITE);
+            if (!none) {
+                w = RATIO(d, *vp) * 228 / 1000;
+                cv_rect(6, y + 26, 228, 4, TE_G1);
+                cv_rect(6, y + 26, w < 1 ? 1 : w, 4, live ? TE_COL[i] : TE_G3);
+                cv_rect(6 + (int32_t)smk_fpos[i] * 226 / 127, y + 23, 2, 10, C_WHITE);   /* (the fader) */
+            }
+        }
+        cv_oy = 0;
+        cv_blit(0, half * 120u);
+    }
+    if (0)
+#endif
     for (half = 0; half < 2u; half++) {
         cv_begin(240, 120, C_BLACK);
         if (!half) {

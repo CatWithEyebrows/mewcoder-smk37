@@ -1145,8 +1145,15 @@ UI_SMALL static void ui_draw(void)
     }
 #if BOARD_SMK37
     if (fb_shown() || pick_shown()) {                  /* the FADER BANK screen (ui_fbank.c), the pad picker (ui_pick.c) */
-        if (fb_shown())
+        if (fb_shown()) {
+#if SMK_MESH_BUILD
+            cv_lc = 1;                                  /* (the Mesh's: units in their case) */
+#endif
             fb_draw();
+#if SMK_MESH_BUILD
+            cv_lc = 0;
+#endif
+        }
         else
             pick_draw();
         vis_shown_last = 0;                             /* (a page under it, the vocoder / HARMONY page: drawn whole
@@ -1209,7 +1216,13 @@ UI_SMALL static void ui_draw(void)
     }
 #endif
     if (ui.menu) {
+#if SMK_MESH_BUILD
+        cv_lc = 1;                                      /* (SETUP's values: dB, kHz, ms) */
+#endif
         draw_menu();
+#if SMK_MESH_BUILD
+        cv_lc = 0;
+#endif
         ui_timers();
         ui.force = 0;
         return;
@@ -1239,6 +1252,13 @@ UI_SMALL static void ui_draw(void)
         return;
     }
     cursor_fix();
+#if SMK_MESH_BUILD
+    if (mesh_kept_draw()) {                             /* (mesh-ui-spec.md 1a: the kept pages restyled) */
+        ui_timers();
+        ui.force = 0;
+        return;
+    }
+#endif
     if (ui.force)
         draw_frame();
     felucca_dbg.stage = 3;

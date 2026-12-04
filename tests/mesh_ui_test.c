@@ -275,9 +275,9 @@ int main(int argc, char **argv)
     for (j = 0; j < 8u; j++) turn(j, 5);
     shot("para-held-turned"); release(BT_PARA);
     press(BT_PATCH); shot("patch-held"); release(BT_PATCH);
-    /* the fader banks, every one */
+    /* the fader banks, every one (open once, > through them: a tap of FADER BANK each time closed it every other) */
+    tap(BT_FB);
     for (i = 0; i < 8u; i++) {
-        tap(BT_FB);
         for (j = 0; j < 4u; j++) fader(j, 30u * j + 10u);
         snprintf(n, sizeof n, "faderbank-%u", i);
         shot(n);
@@ -285,6 +285,25 @@ int main(int argc, char **argv)
         sane(n);
     }
     tap(BT_FB);
+#if SMK_MESH_BUILD
+    /* the kept pages (mesh-ui-spec.md 1a: restyled): ARP's two, a knob turned; GLOBAL's every page; PERFORM (lane 4,
+     * a second tap); the layers held: GLOBE, NOTE REPEAT, SCALE */
+    tap(BT_ARP); turn(5, 1); shot("arp-1-turned"); tap(BT_RIGHT); shot("arp-2"); tap(BT_ARP);
+    tap(BT_SCALE); tap(BT_RIGHT); shot("scale-2"); tap(BT_SCALE);
+    tap(BT_GLOBE);
+    for (i = 0; i < 7u; i++) {
+        snprintf(n, sizeof n, "global-%u", i + 1u);
+        shot(n);
+        sane(n);
+        tap(BT_RIGHT);
+    }
+    tap(BT_GLOBE);
+    pad_tap(3); pad_tap(3); shot("perform"); turn(4, 2); shot("perform-turned"); tap(BT_PATCH);
+    press(BT_GLOBE); idle(40); shot("globe-held"); release(BT_GLOBE);
+    press(BT_NREP); idle(40); shot("noterep-held"); release(BT_NREP);
+    press(BT_SCALE); idle(40); shot("scale-held"); release(BT_SCALE);
+    sane("kept pages");
+#endif
     /* the knob bank (the browser) */
     tap(BT_KB); turn(3, 2); shot("knobbank-turned"); tap(BT_OCTDN); shot("knobbank-left");
     /* the menu: PATCH held (HOME held), every section, then its rows turned (not SYSTEM's: CPU 1, PANEL, CLEAR) */

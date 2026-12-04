@@ -12,6 +12,7 @@ static int mesh_back(uint32_t fam);             /* its button again: back to the
 static void mesh_fix(void);                     /* the TRACKS screen never shows: HOME instead */
 static void mesh_draw(void);
 static int mesh_left(void);
+static int mesh_kept_draw(void);                 /* the kept pages (ARP, SCALE, GLOBAL ...) in the Mesh look: 0 not one */
 static void mesh_buttons(uint32_t *pressed, uint32_t *home);
 static void mesh_knobs(void);
 static void mesh_perf_knobs(void);

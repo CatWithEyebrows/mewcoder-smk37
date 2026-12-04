@@ -305,10 +305,15 @@ static void cv_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint16_t c)
 /* glyph index of a character: the screen shows capitals only (SLOOP 2.6: bold capitals read better on the
  * small screen), so lower case folds to upper case, Latin-1 too (\xfc -> \xdc; not the division sign, nor sharp
  * s and y diaeresis, which have none); anything missing (and C1 controls) draws as '?' */
+#if SMK_MESH_BUILD
+static uint8_t cv_lc;                                   /* (Mesh: lowercase drawn as written while set - the Mesh's own
+                                                         * screens, units in their case (kHz, dB, ms); else capitals as
+                                                         * SLOOP always drew, its TE-style lowercase strings included) */
+#endif
 static uint32_t glyph(const felucca_font_t *f, uint32_t ch)
 {
-#if SMK_MESH_BUILD                                      /* (Mesh: lowercase drawn as written; Latin-1 to capitals) */
-    if (ch >= 0xE0u && ch <= 0xFEu && ch != 0xF7u)
+#if SMK_MESH_BUILD
+    if ((!cv_lc && ch >= 'a' && ch <= 'z') || (ch >= 0xE0u && ch <= 0xFEu && ch != 0xF7u))
         ch -= 32u;
 #else
     if ((ch >= 'a' && ch <= 'z') || (ch >= 0xE0u && ch <= 0xFEu && ch != 0xF7u))
