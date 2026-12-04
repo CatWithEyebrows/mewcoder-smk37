@@ -25,7 +25,11 @@ typedef struct {               /* proportional, see tools/gen_font.py */
     uint8_t bits;              /* SLOOP 2.6: 1 = 1 bit a pixel (a pixel font: glyph rows one after the other, high
                                 * bit first, each glyph from a whole byte); 0 = 2 pixels a byte, alpha 0..15 */
 } felucca_font_t;
+#if SMK_MESH_BUILD
+#include "felucca_font_mesh.h"      /* Mewcoder Mesh: Roboto Condensed, S Regular, M Medium, L Medium (gen_font.py --mesh) */
+#else
 #include "felucca_font.h"
+#endif
 
 #define CV_MAX (240u * 124u)      /* the graph strip is 240 x 124 */
 static uint16_t cv_px[CV_MAX] __attribute__((section(".pool")));
@@ -48,7 +52,12 @@ static const palette_t PALETTES[] = {
     {"AMBER", {RGB(60, 26, 0), RGB(110, 50, 0), RGB(170, 82, 0), RGB(225, 120, 8), RGB(255, 166, 40)}},
     {"CYAN", {RGB(0, 30, 50), RGB(0, 62, 96), RGB(16, 112, 160), RGB(56, 172, 222), RGB(140, 222, 255)}},
     {"RED", {RGB(52, 8, 8), RGB(100, 18, 14), RGB(170, 36, 26), RGB(226, 64, 48), RGB(255, 112, 92)}},
+#if SMK_MESH_BUILD                                       /* (Mesh, mesh-ui-spec.md 1a: the default, MONO's place, is Catppuccin
+                                                         * Mocha - Surface0, Surface2, Overlay1, Subtext1, Text) */
+    {"MOCHA", {RGB(49, 50, 68), RGB(88, 91, 112), RGB(127, 132, 156), RGB(186, 194, 222), RGB(205, 214, 244)}},
+#else
     {"MONO", {RGB(40, 40, 40), RGB(80, 80, 80), RGB(130, 130, 130), RGB(186, 186, 186), RGB(226, 226, 226)}},
+#endif
 };
 #define NPALETTES (sizeof(PALETTES) / sizeof(PALETTES[0]))
 static uint16_t pal[5];
@@ -79,9 +88,22 @@ _Static_assert(sizeof(theme_t) == 40u, "theme layout (the editor's Theme page wr
 static theme_t theme;                            /* the theme there is (theme_valid: project.c theme_check passed) */
 static uint8_t theme_valid, theme_on;
 /* the tracks' colours: full, two thirds, one third (the built-in ones as they always were) */
+#if SMK_MESH_BUILD
+/* Mesh (mesh-ui-spec.md 1a): the knobs' colours are Catppuccin Mocha Blue, Green, Yellow, Peach; two thirds and 28% of
+ * the way from Mocha Base (30,30,46) to them (the tiles at rest). The background Crust, the accent Text */
+#define MOCHA_MIX(r, g, b, f) RGB(30 + ((r) - 30) * (f) / 100, 30 + ((g) - 30) * (f) / 100, 46 + ((b) - 46) * (f) / 100)
+static const uint16_t TE_COL_DEF[4] = {RGB(137, 180, 250), RGB(166, 227, 161), RGB(249, 226, 175), RGB(250, 179, 135)};
+static const uint16_t TE_MID_DEF[4] = {MOCHA_MIX(137, 180, 250, 66), MOCHA_MIX(166, 227, 161, 66),
+                                       MOCHA_MIX(249, 226, 175, 66), MOCHA_MIX(250, 179, 135, 66)};
+static const uint16_t TE_DIM_DEF[4] = {MOCHA_MIX(137, 180, 250, 28), MOCHA_MIX(166, 227, 161, 28),
+                                       MOCHA_MIX(249, 226, 175, 28), MOCHA_MIX(250, 179, 135, 28)};
+#define MESH_BG RGB(17, 17, 27)
+#define MESH_HI RGB(205, 214, 244)
+#else
 static const uint16_t TE_COL_DEF[4] = {RGB(40, 124, 255), RGB(30, 204, 112), RGB(255, 198, 24), RGB(255, 98, 26)};
 static const uint16_t TE_MID_DEF[4] = {RGB(26, 82, 170), RGB(20, 136, 76), RGB(170, 132, 16), RGB(170, 66, 18)};
 static const uint16_t TE_DIM_DEF[4] = {RGB(14, 40, 86), RGB(10, 66, 38), RGB(86, 66, 8), RGB(86, 32, 8)};
+#endif
 static uint16_t TE_COL[4] = {RGB(40, 124, 255), RGB(30, 204, 112), RGB(255, 198, 24), RGB(255, 98, 26)};
 static uint16_t TE_MID[4] = {RGB(26, 82, 170), RGB(20, 136, 76), RGB(170, 132, 16), RGB(170, 66, 18)};
 static uint16_t TE_DIM[4] = {RGB(14, 40, 86), RGB(10, 66, 38), RGB(86, 66, 8), RGB(86, 32, 8)};
@@ -141,7 +163,11 @@ static int theme_shown(void) { return theme_on && theme_valid; }
 /* (2.7) the greys of the TE-style pages (tiles, empty steps, labels, secondary text) are drawn for black: on a theme's
  * background, each the same share of the way from it toward white (a dark one) or black (a light one). On black: as
  * ever. te_gray() does it for any grey */
+#if SMK_MESH_BUILD                                     /* (Mocha Surface0, Surface1, Overlay1, Subtext1: drawn for Crust) */
+static const uint16_t TE_G_DEF[4] = {RGB(49, 50, 68), RGB(69, 71, 90), RGB(127, 132, 156), RGB(186, 194, 222)};
+#else
 static const uint16_t TE_G_DEF[4] = {RGB(26, 26, 30), RGB(54, 54, 60), RGB(118, 118, 126), RGB(196, 196, 204)};
+#endif
 static uint16_t te_g[4] = {RGB(26, 26, 30), RGB(54, 54, 60), RGB(118, 118, 126), RGB(196, 196, 204)};
 #define TE_G1 te_g[0]                    /* tiles */
 #define TE_G2 te_g[1]                    /* empty steps, dial tracks */
@@ -168,10 +194,17 @@ static void palette_set(uint32_t i)              /* built-in palette i, or the t
     int cu = theme_shown();
     for (k = 0; k < 5u; k++)
         pal[k] = cu ? theme.c[k] : PALETTES[i % NPALETTES].c[k];
+#if SMK_MESH_BUILD
+    pal_bg = cu ? theme.bg : MESH_BG;
+    pal_hi = cu ? theme.hi : MESH_HI;
+    for (k = 0; k < 4u; k++)
+        te_g[k] = cu ? te_gray(TE_G_DEF[k]) : TE_G_DEF[k];   /* (the greys are Mocha's own, for Crust) */
+#else
     pal_bg = cu ? theme.bg : 0u;
     pal_hi = cu ? theme.hi : 0xFFFFu;
     for (k = 0; k < 4u; k++)
         te_g[k] = te_gray(TE_G_DEF[k]);
+#endif
     for (k = 0; k < 4u; k++) {
         TE_COL[k] = cu ? theme.trk[k] : TE_COL_DEF[k];
         TE_MID[k] = cu ? rgb565_scale(theme.trk[k], 2u, 3u) : TE_MID_DEF[k];
@@ -209,6 +242,26 @@ static inline void cv_pset(int32_t x, int32_t y, uint16_t c)
     if ((uint32_t)x < cv_w && (uint32_t)y < cv_h)
         cv_px[(uint32_t)y * cv_w + (uint32_t)x] = swap16(c);
 }
+#if SMK_MESH_BUILD
+/* colour c at a / 15 over the pixel already there (Mesh: anti-aliased text on a tile, not only on the background) */
+static inline void cv_pblend(int32_t x, int32_t y, uint32_t c, uint32_t a)
+{
+    uint32_t b, r, g, bl, i;
+    y += cv_oy;
+    if ((uint32_t)x >= cv_w || (uint32_t)y >= cv_h)
+        return;
+    i = (uint32_t)y * cv_w + (uint32_t)x;
+    if (a >= 15u) {
+        cv_px[i] = swap16(c);
+        return;
+    }
+    b = swap16(cv_px[i]);
+    r = (((b >> 11) & 31u) * (15u - a) + ((c >> 11) & 31u) * a) / 15u;
+    g = (((b >> 5) & 63u) * (15u - a) + ((c >> 5) & 63u) * a) / 15u;
+    bl = ((b & 31u) * (15u - a) + (c & 31u) * a) / 15u;
+    cv_px[i] = swap16(r << 11 | g << 5 | bl);
+}
+#endif
 
 static void cv_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
 {
@@ -254,8 +307,13 @@ static void cv_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint16_t c)
  * s and y diaeresis, which have none); anything missing (and C1 controls) draws as '?' */
 static uint32_t glyph(const felucca_font_t *f, uint32_t ch)
 {
+#if SMK_MESH_BUILD                                      /* (Mesh: lowercase drawn as written; Latin-1 to capitals) */
+    if (ch >= 0xE0u && ch <= 0xFEu && ch != 0xF7u)
+        ch -= 32u;
+#else
     if ((ch >= 'a' && ch <= 'z') || (ch >= 0xE0u && ch <= 0xFEu && ch != 0xF7u))
         ch -= 32u;
+#endif
     if (ch < f->first || ch > f->last || (ch >= 127u && ch < 160u))
         ch = '?';
     return ch - f->first;
@@ -289,8 +347,13 @@ static int32_t cv_text(int32_t x, int32_t y, const felucca_font_t *f, const char
             for (gx = 0; gx < w; gx++) {
                 uint32_t sx = gx >> f->sh, v = gd[(gy >> f->sh) * bpr + sx / 2u];
                 v = (sx & 1u) ? (v & 15u) : (v >> 4);
+#if SMK_MESH_BUILD
+                if (v)
+                    cv_pblend(x - f->pad + (int32_t)gx, y + (int32_t)gy, c, v);
+#else
                 if (v)
                     cv_pset(x - f->pad + (int32_t)gx, y + (int32_t)gy, ramp[v]);
+#endif
             }
         x += f->adv[gi];
     }

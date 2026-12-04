@@ -858,6 +858,14 @@ UI_SMALL static const char *mi_value(uint32_t i, uint16_t *c)
     }
 }
 
+#if SMK_MESH_BUILD
+#define MI_NOTE (cur ? C_BLACK : TE_G4)                  /* (a row's note, RESTART: on its tile, not amber) */
+static uint8_t mtr_lit;                                  /* (the meter's row is the one: its tile lit) */
+#define MTR_AIM (mtr_lit ? C_BLACK : TE_G4)
+#else
+#define MI_NOTE C_AMB
+#define MTR_AIM C_DIM
+#endif
 #if SMK_UAC_IN_PROBE
 /* INPUT's meters: each side's peak after its TRIM (usb.c uin_pk, taken and cleared each frame), on a -48 .. 0 dBFS bar:
  * the level falls back ~24 dB a second, the peak holds ~1.5 s; green to -12, amber to -3, red above (0 dBFS: CLIP); a
@@ -907,7 +915,7 @@ UI_SMALL static void mtr_draw(int32_t x, int32_t y, uint32_t c)
     if (mtr_clip[c])
         cv_text(x, y + 14, &FONT_S, "CLIP", RGB(255, 60, 60));
     else
-        cv_text(x, y + 14, &FONT_S, "AIM -10", C_DIM);
+        cv_text(x, y + 14, &FONT_S, "AIM -10", MTR_AIM);
 }
 #endif
 UI_SMALL static void draw_menu(void)
@@ -1017,7 +1025,11 @@ UI_SMALL static void draw_menu(void)
 #else
             cv_text(4, 132, &FONT_S, "GITHUB.COM/ISOD89/SLOOP-FM1", C_AMB);   /* (the source of this firmware) */
 #endif
+#if SMK_MESH_BUILD
+            cv_text(4, 146, &FONT_S, "FONT: ROBOTO CONDENSED (OFL)", C_DIM);
+#else
             cv_text(4, 146, &FONT_S, "FONT: TERMINUS (OFL)", C_DIM);
+#endif
             cv_text(4, 159, &FONT_S, "SAMPLES: VERSILIAN (CC0)", C_DIM);
             cv_text(4, 172, &FONT_S, "+ SONIC PI (CC0)", C_DIM);
             cv_text(4, 185, &FONT_S, "PHASE: CRISPYZEBRA (GPL)", C_DIM);
@@ -1066,6 +1078,28 @@ UI_SMALL static void draw_menu(void)
 #else
                 char k[4] = {'K', (char)('1' + r), 0, 0};
 #endif
+#if SMK_MESH_BUILD                                      /* (Mesh, mesh-ui-spec.md 1a: the row a tile in its knob's
+                                                         * colour, 28% at rest, whole when it is the one; the knob's
+                                                         * number a chip; the value Medium, large where it fits) */
+                cv_rect(0, y - 2, 240, MI_DY - 3, cur ? TE_COL[r & 3u] : TE_DIM[r & 3u]);
+                cv_rect(4, y + 1, 11, 18, cur ? C_BLACK : TE_COL[r & 3u]);
+                cv_text(4 + (11 - text_w(&FONT_M, k + 1)) / 2, y + 2, &FONT_M, k + 1, cur ? TE_COL[r & 3u] : C_BLACK);
+                cv_text(20, y + 2, cur ? &FONT_M : &FONT_S, MI_NAME[i], cur ? C_BLACK : C_WHITE);
+                if (cur)
+                    vc = C_BLACK;
+                else if (vc == C_HI)
+                    vc = C_WHITE;
+                else if (vc == C_DIM || vc == C_GRAY || vc == C_LINE)
+                    vc = TE_G4;                         /* (not in effect: Subtext, still read on the tile) */
+                if (v[0] && text_w(&FONT_L, v) <= 222) {
+                    xv = cv_text(8, y + 15, &FONT_L, v, vc);
+                } else if (v[0]) {
+                    xv = cv_text(8, y + 24, &FONT_M, v, vc);
+                } else {
+                    xv = cv_text(8, y + 24, &FONT_S, "OCT+ OPENS", cur ? C_BLACK : TE_G4);
+                }
+                vc = cur ? C_BLACK : C_HI;              /* (the guides below: on the tile, black or Subtext) */
+#else
                 cv_rect(4, y + 2, 4, MI_DY - 8, cur ? C_WHITE : TE_COL[r & 3u]);   /* the knob's colour */
                 xv = cv_text(14, y, &FONT_S, k, TE_COL[r & 3u]);
                 cv_text(xv + 6, y, &FONT_S, MI_NAME[i], cur ? C_WHITE : C_GRAY);
@@ -1076,16 +1110,17 @@ UI_SMALL static void draw_menu(void)
                 } else {
                     xv = cv_text(14, y + 24, &FONT_S, "OCT+ OPENS", cur ? C_WHITE : C_DIM);
                 }
+#endif
                 if (i == MI_COLOR) {                    /* the palette's colours */
                     uint32_t q;
                     for (q = 0; q < 5u; q++)
                         cv_rect(xv + 10 + (int32_t)q * 14, y + 28, 10, 10, pal[q]);
                 }
                 if (i == MI_RATE && usb_rate != usb_rate_now())
-                    cv_text(xv + 8, y + 30, &FONT_S, "RESTART", C_AMB);   /* (usb.c: at the next start) */
+                    cv_text(xv + 8, y + 30, &FONT_S, "RESTART", MI_NOTE);   /* (usb.c: at the next start) */
 #if BOARD_SMK37
                 if ((i == MI_LAYOUT || i == MI_SRATE) && replug_pending())
-                    cv_text(xv + 8, y + 30, &FONT_S, "RE-PLUG", C_AMB);   /* (main.c: a moment after the knob) */
+                    cv_text(xv + 8, y + 30, &FONT_S, "RE-PLUG", MI_NOTE);   /* (main.c: a moment after the knob) */
                 else if (i == MI_SRATE || i == MI_SFILT
 #if SMK_UAC_IN_PROBE
                          || i == MI_VINL || i == MI_VINR || i == MI_VCARR || i == MI_SPAIR || (i == MI_VMODE && hm_on)
@@ -1097,7 +1132,11 @@ UI_SMALL static void draw_menu(void)
 #endif
 #endif
                          ) {                    /* (STEREO PAIR and MODE's lock: their guides were set, never drawn) */
+#if SMK_MESH_BUILD
+                    uint16_t gc = vc == C_BLACK ? C_BLACK : TE_G4;
+#else
                     uint16_t gc = vc == C_HI ? C_GRAY : C_DIM;
+#endif
                     cv_text(xv + 8, y + 16, &FONT_S, mi_guide(i, 0), gc);   /* (y + 30: a fourth row's second line
                                                          * inside the screen; at y + 34 it ran off the bottom) */
                     cv_text(xv + 8, y + 30, &FONT_S, mi_guide(i, 1), gc);
@@ -1105,14 +1144,17 @@ UI_SMALL static void draw_menu(void)
 #endif
 #if FELUCCA_CDC
                 if (i == MI_SERIAL && usb_serial != usb_cdc_now())
-                    cv_text(xv + 8, y + 30, &FONT_S, "RESTART", C_AMB);   /* (usb.c: at the next start) */
+                    cv_text(xv + 8, y + 30, &FONT_S, "RESTART", MI_NOTE);   /* (usb.c: at the next start) */
 #endif
 #if SMK_UAC_IN_PROBE
                 if (i == MI_VTRL || i == MI_VTRR)
+#if SMK_MESH_BUILD
+                    mtr_lit = (uint8_t)cur;
+#endif
                     mtr_draw(xv + 10 > 130 ? xv + 10 : 130, y + 20, i == MI_VTRR);
 #endif
                 if (i == MI_CPU1 && !mi_cpu1_have())
-                    cv_text(xv + 8, y + 30, &FONT_S, "NOT RUNNING", C_AMB);   /* (cpu1.c: ABOUT says 1 CORE) */
+                    cv_text(xv + 8, y + 30, &FONT_S, "NOT RUNNING", MI_NOTE);   /* (cpu1.c: ABOUT says 1 CORE) */
             }
 #if BOARD_SMK37
             if (MS_FIRST[sec + 1u] - MS_FIRST[sec] <= 3u) {   /* (a fourth row: no room for the help) */
