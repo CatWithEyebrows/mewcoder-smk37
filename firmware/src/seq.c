@@ -1740,12 +1740,21 @@ static int arp_step(track_t *t)
     return 1;
 }
 
+#if SMK_MESH_BUILD
+#include "mesh_arp.h"                                   /* Mewcoder Mesh: its own arp on the MS and HARM lanes (§12) */
+#endif
 /* the arp, once per block: on the transport's grid of RATE (with its SWING) while playing, from the
  * first key while stopped. A new chord starts at once unless the grid is just ahead. While recording,
  * each note it plays is recorded (what you hear) */
 static void arp_tick(track_t *t, uint32_t adv)
 {
     uint32_t div, u, into, slen, abs = 0, fire = 0;
+#if SMK_MESH_BUILD
+    if (t == &trk[0] || t == &trk[VOC_TRK]) {
+        ma_tick(t, adv);
+        return;
+    }
+#endif
 #if BOARD_SMK37
     if (!t->arp_note && (!t->p[P_AMODE] || !t->nheld)) {   /* (harmoniser-spec.md §13t: off, or no key, nothing sounding:
                                                     * the return below, before the rate's divisions) */
@@ -1949,6 +1958,9 @@ static void input_on(track_t *t, uint32_t note, uint32_t vel)
     }
     if (ft_on && t == &trk[ft_trk % NTRK])
         ft_note_on(note, vel);
+#if SMK_MESH_BUILD
+    ma_key(t, note, vel, 1);                      /* (Mesh's arp: the velocity, PLAYED's capture) */
+#endif
     if (t->p[P_AMODE]) {
         arp_add(t, note);                         /* (the arp records the notes it plays) */
         return;
@@ -1991,6 +2003,9 @@ static void input_off_now(track_t *t, uint32_t note)
     if (ft_on && t == &trk[ft_trk % NTRK])
         ft_note_off(note);
     rec_release(t, note);
+#if SMK_MESH_BUILD
+    ma_key(t, note, 0, 0);
+#endif
     arp_remove(t, note);                            /* both: the note may have started in the */
     live_set(t, note, 0);
     if (!(song.playing && seq_has(t, note)))        /* other mode (ARP switched while held). (2.8.3) The pattern plays */

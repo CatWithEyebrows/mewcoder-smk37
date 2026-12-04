@@ -1217,6 +1217,13 @@ UI_SMALL static int layers_input(uint32_t note_edges, uint32_t *pressed, uint32_
         }
         if (d && note_edges)
             used[l] = 1;                                  /* a key while held: not a tap */
+#if SMK_MESH_BUILD
+        if (mesh_ly_used & ly_bit[l]) {                   /* (the shell took the press: REC on the ARP's PLAYED) */
+            used[l] = 1;
+            if (!d)
+                mesh_ly_used &= ~ly_bit[l];
+        }
+#endif
         if (!d && down[l] && !used[l] && now - t0[l] < TAP_MS && !ui.menu && !ui.confirm)
             layer_tap(l);
         if (!d && down[l] && l == LY_SONG)

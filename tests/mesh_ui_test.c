@@ -322,6 +322,221 @@ static void stage_test(void)
     fx.dly_w = 0;
 }
 #endif
+#if SMK_MESH_BUILD
+/* the ARP (mesh_arp.h, §12): its steps from ma_eval, its timing from ma_tick, PLAYED's capture */
+static void arp_eval16(ma_lane_t *L, const uint8_t *lst, uint32_t n, uint8_t *out)
+{
+    uint32_t s, spb = ma_spb(L);
+    ma_out_t o;
+    for (s = 0; s < 16u; s++) {
+        ma_eval(&trk[VOC_TRK], L, s, lst, n, s / spb, spb, 0u, &o);
+        out[s] = o.on ? o.note[0] : 0u;
+    }
+}
+static int arp_seq(ma_lane_t *L, uint32_t style, const uint8_t *want, uint32_t m)
+{
+    static const uint8_t CEG[3] = {60, 64, 67};
+    uint8_t got[16];
+    uint32_t i;
+    L->v[MA_STYLE] = (int16_t)style;
+    arp_eval16(L, CEG, 3, got);
+    for (i = 0; i < m; i++)
+        if (got[i] != want[i])
+            return 0;
+    return 1;
+}
+static uint32_t arp_steps(uint32_t rate, uint32_t ms)    /* steps fired over ms at 120 BPM, stopped (from the first key) */
+{
+    track_t *t = &trk[VOC_TRK];
+    uint32_t s0;
+    mal[0].v[MA_RATE] = (int16_t)rate;
+    t->held[0] = 60, t->held[1] = 64, t->nheld = 2;
+    held_key[VOC_TRK][0] = held_key[VOC_TRK][1] = 0;
+    mar[0].started = 0, mar[0].step = 0;
+    t->arp_new = 1;
+    host_ms(20);
+    s0 = mar[0].step;
+    host_ms(ms);
+    return mar[0].step - s0;
+}
+static void arp_test(void)
+{
+    static ma_lane_t L;
+    uint8_t got[16];
+    uint32_t i, k;
+    ma_defaults(0);
+    L = mal[0];
+    L.v[MA_SRC] = MAS_ARP;
+    {   /* the styles on C E G */
+        static const uint8_t UD[] = {60, 64, 67, 64, 60, 64}, CV[] = {60, 67, 64, 60}, PK[] = {60, 67, 64, 67, 60},
+                             TH[] = {60, 64, 60, 67, 60}, DN[] = {67, 64, 60, 67}, UAD[] = {60, 64, 67, 67, 64, 60, 60};
+        check(arp_seq(&L, MST_UPDN, UD, 6), "arp: UP-DOWN on C E G plays C E G E C E");
+        check(arp_seq(&L, MST_CONV, CV, 4), "arp: CONVERGE plays C G E");
+        check(arp_seq(&L, MST_PINKY, PK, 5), "arp: PINKY UP plays C G E G");
+        check(arp_seq(&L, MST_THUMB, TH, 5), "arp: THUMB UP plays C E C G");
+        check(arp_seq(&L, MST_DN, DN, 4), "arp: DOWN plays G E C");
+        check(arp_seq(&L, MST_UPANDDN, UAD, 7), "arp: UP & DOWN repeats the ends");
+        for (k = 0; k < MST_N; k++) {                   /* every style: a note every step, each one of the held */
+            static const uint8_t CEG[3] = {60, 64, 67};
+            int ok = 1;
+            L.v[MA_STYLE] = (int16_t)k;
+            arp_eval16(&L, CEG, 3, got);
+            for (i = 0; i < 16u; i++)
+                ok &= got[i] == 60u || got[i] == 64u || got[i] == 67u;
+            if (!ok) {
+                char w[64];
+                snprintf(w, sizeof w, "arp: style %s plays the held notes", NM_ASTY[k]);
+                check(0, w);
+            }
+        }
+        L.v[MA_STYLE] = MST_UP;
+    }
+    {   /* EUCLID: 7 of 16, 3 of 8 */
+        uint32_t h = 0;
+        static const uint8_t CEG[3] = {60, 64, 67};
+        L.v[MA_SRC] = MAS_EUCLID, L.v[MA_RSTEPS] = 16, L.v[MA_RHITS] = 7;
+        arp_eval16(&L, CEG, 3, got);
+        for (i = 0; i < 16u; i++)
+            h += got[i] != 0u;
+        check(h == 7u, "arp: EUCLID 7 of 16 plays 7");
+        for (h = 0, i = 0; i < 8u; i++)
+            h += ma_eu(i, 8, 3, 0);
+        check(h == 3u, "arp: Euclid 3 of 8");
+        /* the moving gate: CYCLE 2, MOVE HITS +2: bar 2 plays 9 */
+        L.v[MA_CYCLE] = 2, L.v[MA_MOVE] = MV_HITS, L.v[MA_MAMT] = 2;
+        for (h = 0, i = 16; i < 32u; i++) {
+            ma_out_t o;
+            ma_eval(&trk[VOC_TRK], &L, i, CEG, 3, 1, 16, 0, &o);
+            h += o.on;
+        }
+        check(h == 9u, "arp: a moving gate, HITS +2 a bar: the second bar 9 of 16");
+        /* a bar's own VARIATION: bar 2 B (skip every 3rd) */
+        L.v[MA_SRC] = MAS_ARP, L.v[MA_MOVE] = MV_NONE, L.bar[1].var = 1;
+        for (h = 0, i = 16; i < 32u; i++) {
+            ma_out_t o;
+            ma_eval(&trk[VOC_TRK], &L, i, CEG, 3, 1, 16, 0, &o);
+            h += o.on;
+        }
+        check(h == 11u, "arp: the VARIATION chain: bar 2's B skips every 3rd (11 of 16)");
+        L.bar[1].var = 0, L.v[MA_CYCLE] = 1;
+        /* the GATE PATTERN: steps 9-16 off */
+        L.v[MA_GSRC] = MGS_PATTERN, L.bar[0].pat = 0x00FFu;
+        arp_eval16(&L, CEG, 3, got);
+        for (h = 0, i = 0; i < 16u; i++)
+            h += got[i] != 0u && i < 8u ? 1u : got[i] != 0u ? 100u : 0u;
+        check(h == 8u, "arp: GATE PATTERN: the bar's first 8 play, the rest are shut");
+        L.v[MA_GSRC] = MGS_KEYS, L.bar[0].pat = 0xFFFFu;
+        /* TRANSPOSE CYCLE: 2 STEPS of +12: a pass up, a pass up again, then back */
+        L.v[MA_TGEN] = MG_CYCLE, L.v[MA_TSTEPS] = 2, L.v[MA_DIST] = 12;
+        {
+            ma_out_t a, b, c, d;
+            int16_t q = trk[VOC_TRK].p[P_QUANT];
+            trk[VOC_TRK].p[P_QUANT] = 0;                 /* (semitones: the lane's QUANT off) */
+            ma_eval(&trk[VOC_TRK], &L, 0, CEG, 3, 0, 16, 0, &a);
+            ma_eval(&trk[VOC_TRK], &L, 16, CEG, 3, 1, 16, 0, &b);
+            ma_eval(&trk[VOC_TRK], &L, 32, CEG, 3, 2, 16, 0, &c);
+            ma_eval(&trk[VOC_TRK], &L, 48, CEG, 3, 3, 16, 0, &d);
+            check(a.note[0] == 60 && b.note[0] == 64 + 12 && c.note[0] == 67 + 24 && d.note[0] == 60 + 12,
+                  "arp: TRANSPOSE CYCLE climbs a pass at a time (+0 +12 +24 +12)");
+            int16_t sc = trk[VOC_TRK].p[P_SCALE], rt = trk[VOC_TRK].p[P_ROOT];
+            trk[VOC_TRK].p[P_SCALE] = 1, trk[VOC_TRK].p[P_ROOT] = 0;   /* (C major) */
+            trk[VOC_TRK].p[P_QUANT] = 1;                 /* (QUANT on: DISTANCE in degrees: 7 of a 7-note scale = an octave) */
+            L.v[MA_DIST] = 7;
+            ma_eval(&trk[VOC_TRK], &L, 16, CEG, 3, 1, 16, 0, &b);
+            check(b.note[0] == 76, "arp: TRANSPOSE in scale degrees with QUANT on (7 degrees = an octave)");
+            trk[VOC_TRK].p[P_QUANT] = q, trk[VOC_TRK].p[P_SCALE] = sc, trk[VOC_TRK].p[P_ROOT] = rt;
+        }
+        L.v[MA_TGEN] = MG_OFF;
+        /* NOTES on EUCLID 3 of 8: the pattern changes, never a note outside the held */
+        L.v[MA_NGEN] = 1, L.v[MA_NA] = 3, L.v[MA_NB] = 8, L.v[MA_DEPTH] = 7;
+        {
+            uint8_t base[16];
+            uint32_t diff = 0, out = 0;
+            L.v[MA_NGEN] = 0;
+            arp_eval16(&L, CEG, 3, base);
+            L.v[MA_NGEN] = 1;
+            arp_eval16(&L, CEG, 3, got);
+            for (i = 0; i < 16u; i++)
+                diff += got[i] != base[i], out += got[i] != 60u && got[i] != 64u && got[i] != 67u;
+            check(diff > 0u && diff <= 6u && out == 0u, "arp: NOTES (EUCLID 3 of 8) moves the hits within the chord only");
+        }
+        L.v[MA_NGEN] = 0;
+    }
+    /* the rates: steps over 2 s at 120 BPM (4 beats), stopped */
+    {
+        static const struct { uint8_t r; uint8_t want; const char *n; } RT[] = {
+            {4, 16, "1/16"}, {6, 64, "1/64"}, {8, 12, "1/8T"}, {11, 96, "1/64T"}, {14, 10, "1/16D"}, {13, 5, "1/8D"}};
+        song.g[G_BPM] = 120;
+        mal[0] = L;
+        mal[0].v[MA_SRC] = MAS_ARP;
+        track_select(VOC_TRK);
+        for (i = 0; i < sizeof RT / sizeof RT[0]; i++) {
+            uint32_t got2 = arp_steps(RT[i].r, 2000), w = RT[i].want;
+            char m[80];
+            snprintf(m, sizeof m, "arp: RATE %s: %u steps in 4 beats (want %u)", RT[i].n, got2, w);
+            check(got2 + 1u >= w && got2 <= w + 1u, m);
+        }
+        mal[0].v[MA_RATE] = MA_FREE_R, mal[0].v[MA_FREE] = 100;
+        k = arp_steps(MA_FREE_R, 2000);
+        check(k >= 19u && k <= 21u, "arp: FREE 100 ms: 20 steps in 2 s");
+        mal[0].v[MA_RATE] = 4;
+    }
+    /* PLAYED: the grid's choice (QUANTISE 1/16: 12 straight, 8 triplet), a capture's places in the chord */
+    check(ma_q(13, 2) == 12u && ma_q(17, 2) == 16u && ma_q(9, 2) == 8u && ma_q(13, 0) == 13u,
+          "arp: PLAYED quantise: per note the nearer of straight and triplet; OFF keeps it");
+    {
+        track_t *t = &trk[VOC_TRK];
+        mal[0].v[MA_PQUANT] = 2;
+        ma_mlen = 1;
+        mar[0].cap = 1;
+        ma_key(t, 64, 90, 1);
+        mar[0].ct = 11u * MA_TICK, ma_key(t, 64, 0, 0);
+        mar[0].ct = 25u * MA_TICK, ma_key(t, 60, 100, 1);
+        mar[0].ct = 31u * MA_TICK, ma_key(t, 60, 0, 0);
+        mar[0].ct = 49u * MA_TICK, ma_key(t, 67, 100, 1);
+        mar[0].ct = 65u * MA_TICK, ma_key(t, 67, 0, 0);
+        ma_cap_end(0);
+        check(mal[0].pn == 3u && mal[0].ev[0].rank == 1u && mal[0].ev[1].rank == 0u && mal[0].ev[2].rank == 2u,
+              "arp: PLAYED keeps each note's place in the chord (E 2nd, C 1st, G 3rd)");
+        check(mal[0].ev[0].at == 0u && mal[0].ev[1].at == 24u && mal[0].ev[2].at == 48u && mal[0].plen == 192u,
+              "arp: PLAYED's notes on the 1/16 grid, the motion's length (a bar)");
+        printf("arp: PLAYED at %u %u %u len %u %u %u\n", mal[0].ev[0].at, mal[0].ev[1].at, mal[0].ev[2].at,
+               mal[0].ev[0].len, mal[0].ev[1].len, mal[0].ev[2].len);
+    }
+    {   /* PLAYED plays it back on another chord (D F A: its places, E's 2nd = F first), a bar at 120 BPM */
+        track_t *t = &trk[VOC_TRK];
+        uint32_t seen[3] = {0, 0, 0}, first = 0, f;
+        mal[0].v[MA_SRC] = MAS_PLAYED;
+        host_ms(20);                                     /* (a block: the arp's keys back on after the capture) */
+        t->held[0] = 62, t->held[1] = 65, t->held[2] = 69, t->nheld = 3;
+        mar[0].started = 0;
+        for (f = 0; f < 200u; f++) {
+            host_ms(10);
+            for (i = 0; i < 4u; i++) {
+                uint32_t nt = mar[0].note[i];
+                if (nt && !first)
+                    first = nt;
+                seen[0] |= nt == 62u, seen[1] |= nt == 65u, seen[2] |= nt == 69u;
+            }
+        }
+        check(first == 65u && seen[0] && seen[1] && seen[2], "arp: PLAYED replays the phrase on a new chord (F, then D, then A)");
+    }
+    {   /* GATE VOICE: shut with no voice in, open while one comes */
+        uint32_t a0, a1, s0;
+        mal[0].v[MA_SRC] = MAS_ARP, mal[0].v[MA_GSRC] = MGS_VOICE;
+        host_feed = 0;
+        host_ms(300);
+        s0 = mar[0].step, host_ms(1000), a0 = mar[0].step - s0;
+        host_feed = 1;
+        host_ms(300);
+        s0 = mar[0].step, host_ms(1000), a1 = mar[0].step - s0;
+        host_feed = 0;
+        printf("arp: VOICE gate: %u steps silent, %u singing\n", a0, a1);
+        check(a0 == 0u && a1 >= 6u, "arp: GATE VOICE: the arp plays only while the singer sings");
+        mal[0].v[MA_GSRC] = MGS_KEYS;
+    }
+}
+#endif
 static void sane(const char *what)
 {
     if (host_lcd_bad || host_fl_bad) {
@@ -394,7 +609,59 @@ int main(int argc, char **argv)
 #if SMK_MESH_BUILD
     /* the kept pages (mesh-ui-spec.md 1a: restyled): ARP's two, a knob turned; GLOBAL's every page; PERFORM (lane 4,
      * a second tap); the layers held: GLOBE, NOTE REPEAT, SCALE */
-    tap(BT_ARP); turn(5, 1); shot("arp-1-turned"); tap(BT_RIGHT); shot("arp-2"); tap(BT_ARP);
+    /* the ARP's pages (§12.3): every one with a chord held, K5-K8 turned; the styles' previews; GATE's pads; PLAYED */
+    {
+        track_t *t = &trk[VOC_TRK];
+        pad_tap(2);                                      /* (the MS lane: track 3) */
+        t->held[0] = 57, t->held[1] = 60, t->held[2] = 64, t->held[3] = 67, t->nheld = 4;
+        held_key[VOC_TRK][0] = held_key[VOC_TRK][1] = held_key[VOC_TRK][2] = held_key[VOC_TRK][3] = 0;
+        tap(BT_ARP);
+        check(mz.scr == MZ_ARP, "ARP tapped opens the ARP pages");
+        shot("arp-off");
+        turn(4, 1);                                      /* SOURCE: ARP */
+        for (i = 0; i < 12u; i++) {
+            snprintf(n, sizeof n, "arp-%02u", i + 1u);
+            shot(n);
+            if (i == MZ_AP_GATE) {
+                pad_tap(3); pad_tap(7); pad_tap(11);
+            }
+            for (j = 5; j < 8u; j++)
+                turn(j, i == 0u ? 0 : 2);
+            if (i == 0u)
+                turn(5, 3), turn(6, 1);
+            snprintf(n, sizeof n, "arp-%02u-turned", i + 1u);
+            shot(n);
+            sane(n);
+            tap(BT_RIGHT);
+        }
+        ma_defaults(0);
+        mal[0].v[MA_SRC] = MAS_ARP;
+        for (i = 0; i < MST_N; i++) {                    /* the preview as STYLE turns */
+            mal[0].v[MA_STYLE] = (int16_t)i;
+            if (i == MST_CHORD || i == MST_WALK || i == MST_PINKY || i == MST_CONDIV || i == MST_RNDOTHER) {
+                ui.force = 1;
+                idle(1);
+                snprintf(n, sizeof n, "arp-style-%s", NM_ASTY[i]);
+                shot(n);
+            }
+        }
+        mal[0].v[MA_STYLE] = MST_UP;
+        mal[0].v[MA_SRC] = MAS_EUCLID, mal[0].v[MA_TGEN] = MG_EUCLID, mal[0].v[MA_TSTEPS] = 2, mal[0].v[MA_DIST] = 7;
+        mal[0].v[MA_DGEN] = 1, mal[0].v[MA_DEVIATE] = 100, mal[0].v[MA_NGEN] = 2, mal[0].v[MA_NC] = 5;
+        idle(1);
+        shot("arp-generators");
+        ma_defaults(0);
+        mal[0].v[MA_SRC] = MAS_PLAYED;
+        tap(BT_REC);
+        check(mar[0].cap == 1u && !rec_wait && !song.rec && !song.playing, "ARP page, PLAYED: REC arms the capture (not recording)");
+        shot("arp-played-armed");
+        mar[0].cap = 0;
+        ma_defaults(0);
+        t->nheld = 0;
+        tap(BT_ARP);
+        check(mz.scr == MZ_HOME, "ARP tapped again closes its pages");
+        sane("arp pages");
+    }
     tap(BT_SCALE); tap(BT_RIGHT); shot("scale-2"); tap(BT_SCALE);
     tap(BT_GLOBE);
     for (i = 0; i < 7u; i++) {
@@ -510,6 +777,11 @@ int main(int argc, char **argv)
         mz_units_apply();
         idle(20);
     }
+    arp_test();                                          /* (after the units: their levels as the build before) */
+    ma_defaults(0), ma_defaults(1);
+    for (i = 0; i < NTRK; i++)
+        trk[i].nheld = 0;
+    idle(20);
 #endif
     /* random use */
     for (i = 0; i < 20000u; i++) {

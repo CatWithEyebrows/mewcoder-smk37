@@ -15,6 +15,8 @@ static struct {
     uint8_t lane;                /* HOME: the selected lane (LN_*) */
     uint8_t msp, line;           /* the MS page (0 .. 6), CARRIER 0 / LINE 1 */
     uint8_t fxp;                 /* the FX page (0 .. 3: STAGE, STAGE 2, REVERB, SENDS; mesh-ui-spec.md §11.3) */
+    uint8_t arpp, arp_dn;        /* the ARP page (0 .. 11, §12.3); ARP held (1: down, 2: the hold acted) */
+    uint32_t arp_t0;
     uint8_t perf;                /* PARA held (or locked): MS PERFORM over the page */
     uint8_t para_dn, para_used, para_lock;
     uint32_t para_t0;
@@ -61,8 +63,44 @@ static const char *const MZ_FXL[2][MZ_FXP_N][4] = {   /* the labels: the knobs' 
      {"VOC>STG", "LIN>STG", "VOC>REV", "LIN>REV"}},
     {{"MODE", "TIME", "FDBK", "RET"}, {"LOW", "HIGH", "LIMIT", "RATE"}, {"SIZE", "DAMP", "RET", "H>REV"},
      {"V>STG", "L>STG", "V>REV", "L>REV"}}};
-static const char *mz_klabel(uint32_t k, const char *own, uint32_t strip)   /* K5-K8's label on an FX page */
+/* the ARP pages' K5-K8 (§12.3): the lane's MA_* (mesh_arp.h); ARP 2's K8 is FREE's ms while RATE is FREE */
+#define MZ_ARP_N 12u
+#define MZ_AP_GATE 8u                                  /* GATE, GATE 2: the pads draw the BAR's 16 steps */
+static const char *const MZ_ARPT[MZ_ARP_N] = {"ARP", "ARP 2", "ARP 3", "VARY", "MOVES", "MOVES 2", "NOTES", "INPUT",
+                                              "GATE", "GATE 2", "EUCLID", "VEL"};
+static const uint8_t MZ_ARPK[MZ_ARP_N][4] = {
+    {MA_SRC, MA_STYLE, MA_RATE, MA_GATE}, {MA_OCT, MA_OMODE, MA_REPS, MA_SWING}, {MA_TSTEPS, MA_DIST, MA_RETRIG, MA_OFFSET},
+    {MA_MUTATE, MA_DEVIATE, MA_VAR, MA_SEED}, {MA_TGEN, MA_TA, MA_TB, MA_TC}, {MA_DGEN, MA_DA, MA_DB, MA_DC},
+    {MA_NGEN, MA_NA, MA_NB, MA_DEPTH}, {MA_NFROM, MA_GSRC, MA_PQUANT, MA_NC}, {MA_CYCLE, MA_BAR, MA_MOVE, MA_MAMT},
+    {MA_BVAR, MA_BHITS, MA_BROT, MA_GAND}, {MA_RSTEPS, MA_RHITS, MA_RROT, MA_ACCENT}, {MA_VEL, MA_DECAY, MA_HOLD, MA_ORDER}};
+static uint32_t mz_arp_ma(uint32_t k)
 {
+    uint32_t i = MZ_ARPK[mz.arpp % MZ_ARP_N][k & 3u];
+    return i == MA_SWING && mal[mesh_arp_lane()].v[MA_RATE] == MA_FREE_R ? MA_FREE : i;
+}
+static int mz_arp_gate(void) { return mz.scr == MZ_ARP && !mz.perf && mz.arpp % MZ_ARP_N >= MZ_AP_GATE && mz.arpp % MZ_ARP_N <= MZ_AP_GATE + 1u; }
+/* a generator's A / B / C as it reads now: EUCLID's HITS / STEPS / ROTATE, SEED's DENSITY / LENGTH / SEED */
+static const char *mz_arp_label(uint32_t i, const char *own)
+{
+    static const char *const E[2][3] = {{"HITS", "STEPS", "ROTATE"}, {"DENSITY", "LENGTH", "SEED"}};
+    const int16_t *v = mal[mesh_arp_lane()].v;
+    uint32_t g, r;
+    if (i >= MA_TA && i <= MA_TC)
+        g = (uint32_t)v[MA_TGEN], r = i - MA_TA;
+    else if (i >= MA_DA && i <= MA_DC)
+        g = v[MA_DGEN] ? (uint32_t)v[MA_DGEN] + 1u : 0u, r = i - MA_DA;
+    else if (i == MA_NA || i == MA_NB || i == MA_NC)
+        g = v[MA_NGEN] ? (uint32_t)v[MA_NGEN] + 1u : 0u, r = i == MA_NA ? 0u : i == MA_NB ? 1u : 2u;
+    else if (i == MA_RHITS || i == MA_RSTEPS || i == MA_RROT)
+        g = v[MA_SRC] == MAS_SEED ? MG_SEED : MG_EUCLID, r = i == MA_RHITS ? 0u : i == MA_RSTEPS ? 1u : 2u;
+    else
+        return own;
+    return g == MG_SEED ? E[1][r] : g == MG_EUCLID ? E[0][r] : own;
+}
+static const char *mz_klabel(uint32_t k, const char *own, uint32_t strip)   /* K5-K8's label on an FX / ARP page */
+{
+    if (mz.scr == MZ_ARP && k >= 4u && !mz.perf)
+        return mz_arp_label(mz_arp_ma(k), own);
     return mz.scr == MZ_FX && k >= 4u && !mz.perf ? MZ_FXL[strip & 1u][mz.fxp % MZ_FXP_N][k & 3u] : own;
 }
 static const char *const MSP_N[MID_PAGES_N] = {"VOICE", "OSC", "FILTERS", "ENVELOPES", "MG / PLAY", "GATE / OUT",
@@ -185,6 +223,7 @@ static uint32_t mz_knob_id(uint32_t k)
     case MZ_MS: return (mz.line ? MID_LINE : 0u) + (mz.msp % MID_PAGES_N) * 8u + k;
     case MZ_CHORD: return k < 7u ? MID_CHORD + (k - 4u) : 0xFFu;
     case MZ_FX: return MZ_FXK[mz.fxp % MZ_FXP_N][(k - 4u) & 3u];
+    case MZ_ARP: return MID_ARP + mz_arp_ma(k);
     case MZ_SAVE:
     case MZ_BROWSE: return 0xFFu;
     default: return 0xFFu;
@@ -539,6 +578,39 @@ static void mesh_buttons(uint32_t *pressed, uint32_t *home)
         else
             mesh_go(MZ_HOME);
     }
+    /* ARP: tapped its pages (again: closed); held, the latch (HOLD) on / off (§3) */
+    {
+        uint32_t ab = 1u << panel.btn[B_ARP], ad = (fm1_in.buttons & ab) != 0u;
+        if ((*pressed & ab) && !ui.menu) {
+            *pressed &= ~ab;
+            mz.arp_dn = 1, mz.arp_t0 = fm1_ms;
+        }
+        if (mz.arp_dn == 1u && ad && fm1_ms - mz.arp_t0 >= 500u) {
+            ma_lane_t *L = &mal[mesh_arp_lane()];
+            mz.arp_dn = 2;
+            L->v[MA_HOLD] = (int16_t)!L->v[MA_HOLD];
+            mz_say("ARP HOLD", L->v[MA_HOLD] ? "ON" : "OFF");
+            if (!L->v[MA_HOLD]) {                       /* (let go: the latched chord too) */
+                TSEL->nheld = 0, TSEL->arp_phys = 0;
+            }
+        }
+        if (mz.arp_dn && !ad) {
+            if (mz.arp_dn == 1u)
+                mesh_go(mz.scr == MZ_ARP ? MZ_HOME : MZ_ARP);
+            mz.arp_dn = 0;
+        }
+    }
+    /* REC on the ARP pages with SOURCE PLAYED: the capture armed (the first key starts it; REC again: let go, §12.5) */
+    if (mesh_shown() && mz.scr == MZ_ARP && !mz.perf && mal[mesh_arp_lane()].v[MA_SRC] == MAS_PLAYED &&
+        (*pressed & 1u << panel.btn[B_REC])) {
+        uint32_t l = mesh_arp_lane();
+        *pressed &= ~(1u << panel.btn[B_REC]);
+        mesh_ly_used |= 1u << panel.btn[B_REC];          /* (and no REC tap on release: recording is not armed) */
+        mar[l].cap = mar[l].cap ? 0u : 1u;
+        if (!mar[l].cap && mal[l].pn)
+            ma_cap_end(l);                              /* (stopped early: what was played is kept, at its length) */
+        mz_say("PLAYED", mar[l].cap ? "ARMED: PLAY" : "KEPT");
+    }
     /* CHORD (B_ENV) tapped: its page; again closes (§5c) */
     if ((*pressed >> panel.btn[B_ENV]) & 1u) {
         *pressed &= ~(1u << panel.btn[B_ENV]);
@@ -593,6 +665,8 @@ static void mesh_buttons(uint32_t *pressed, uint32_t *home)
             mz.msp = (uint8_t)((mz.msp + n + (uint32_t)d) % n);
         } else if (mz.scr == MZ_FX) {
             mz.fxp = (uint8_t)((mz.fxp + MZ_FXP_N + (uint32_t)d) % MZ_FXP_N);
+        } else if (mz.scr == MZ_ARP) {
+            mz.arpp = (uint8_t)((mz.arpp + MZ_ARP_N + (uint32_t)d) % MZ_ARP_N);
         } else if (mz.scr == MZ_HOME) {
             uint32_t pos = mz_at(mz.lane);              /* (mz_at is its own inverse) */
             mz.lane = (uint8_t)mz_at((pos + 4u + (uint32_t)d) % 4u);
@@ -611,13 +685,18 @@ static void mesh_pads(uint32_t h)
         mz_br_oct(1);                                       /* (a pad confirms, as OCT+) */
         return;
     }
+    if (h && mesh_shown() && mz_arp_gate()) {           /* GATE / GATE 2: the BAR's 16 steps, a pad each (reading order) */
+        ma_lane_t *L = &mal[mesh_arp_lane()];
+        L->bar[(uint32_t)L->v[MA_BAR] & 7u].pat ^= (uint16_t)h;
+        return;
+    }
     if (!mesh_shown() || mz.scr != MZ_HOME || mz.perf)
         return;
     for (p = 0; p < 16u; p++)
         if ((h >> p) & 1u)
             mz_pad(p);
 }
-static int mesh_pads_taken(void) { return mesh_shown() && (mz.scr == MZ_HOME || mz.scr == MZ_BROWSE) && !mz.perf; }
+static int mesh_pads_taken(void) { return mesh_shown() && (mz.scr == MZ_HOME || mz.scr == MZ_BROWSE || mz_arp_gate()) && !mz.perf; }
 
 /* ------------------------------------------------------------------ lights --- */
 /* the units' colours (mesh-ui-spec.md 1a: UNIT = which engine, the lane / track identity in every Mewcoder build):
@@ -634,6 +713,18 @@ static uint16_t mz_lc(uint32_t ln, uint32_t pct) { return mz_mix(LANE_RGB[ln][0]
 static void mesh_leds(void)
 {
     uint32_t p;
+    if (mz_arp_gate()) {                                /* the BAR's steps: on in the lane's colour, the step playing white */
+        uint32_t l = mesh_arp_lane(), ln = l ? LN_HARM : LN_MS, pat = mal[l].bar[(uint32_t)mal[l].v[MA_BAR] & 7u].pat;
+        uint32_t spb = ma_spb(&mal[l]), cur = mar[l].started && mar[l].step ? ((mar[l].step - 1u) % spb) * 16u / spb : 99u;
+        for (p = 0; p < 16u; p++) {
+            uint32_t sh = (pat >> p) & 1u ? 0u : 4u;
+            if (p == cur)
+                padled_set(p, 255, 255, 255);
+            else
+                padled_set(p, (uint8_t)(LANE_RGB[ln][0] >> sh), (uint8_t)(LANE_RGB[ln][1] >> sh), (uint8_t)(LANE_RGB[ln][2] >> sh));
+        }
+        return;
+    }
     for (p = 0; p < 4u; p++) {
         uint32_t ln = mz_at(p), sh = ln == mz.lane ? 0u : mz_unit_on(ln) ? 2u : 5u;
         padled_set(p, (uint8_t)(LANE_RGB[ln][0] >> sh), (uint8_t)(LANE_RGB[ln][1] >> sh), (uint8_t)(LANE_RGB[ln][2] >> sh));
@@ -689,7 +780,10 @@ static void mz_short(char *o, const char *l, uint32_t mx)   /* a label in mx let
                                         {"BRIDGING", "BRIDG"}, {"ADDITION", "ADD"}, {"FX SEND", "FX"},
                                         {"VOICE IN", "VOICE"}, {"FEEDBACK", "FDBK"}, {"EXT LVL", "EXT"},
                                         {"REV SEND", "REV"}, {"DLY TIME", "TIME"}, {"DLY MIX", "DMIX"},
-                                        {"SUSTAIN", "SUS"}, {"REV SIZE", "SIZE"}, {"REV DAMP", "DAMP"}, {"RELEASE", "REL"}, {"ATTACK", "ATK"}};
+                                        {"SUSTAIN", "SUS"}, {"VAR A-H", "VAR"}, {"BAR VAR", "B VAR"},
+                                        {"BAR HITS", "B HIT"}, {"BAR ROT", "B ROT"}, {"V + PAT", "V+PAT"}, {"OCTAVES", "OCT"},
+                                        {"REPEATS", "REPS"}, {"OFFSET", "OFFS"}, {"MUTATE %", "MUT"}, {"DEVIATE %", "DEV"},
+                                        {"DEVIATE", "DEV"}, {"TRANSPOSE", "TRANS"}, {"DECAY %", "DECAY"}, {"SWING %", "SWING"}, {"REV SIZE", "SIZE"}, {"REV DAMP", "DAMP"}, {"RELEASE", "REL"}, {"ATTACK", "ATK"}};
     uint32_t i, k = 0;
     if (str_len(l) <= mx) {
         str_cpy(o, l, mx + 1u);
@@ -1040,8 +1134,133 @@ static void mz_stage_pic(int32_t y)
         cv_text(x0, y + h + 4, &FONT_S, m == STG_REPEAT ? "THE LOOP HELD: NOTHING NEW IN" : t, TE_G3);
     }
 }
+/* the ARP's picture (§12.4): 16 steps across, the notes as rows (held, else a C E G for reference), a tile a note in
+ * the lane's colour; a tie joins two, a ratchet splits one, a transposed step wears a mark (up / down), a NOTES /
+ * MUTATE step a white corner, a rest a grey dash. Under it the generators' rows (RHYTHM / TRANSPOSE / DEVIATE / NOTES,
+ * their hits). The same ma_eval the arp plays with: turning a value redraws it at once, playing or not; the step
+ * playing is lit */
+static ma_lane_t mz_apv __attribute__((section(".pool")));
+static void mz_arp_pic(int32_t y)
+{
+    uint32_t l = mesh_arp_lane(), ln = l ? LN_HARM : LN_MS, n, i, spb, base, lo = 127, hi = 0, cur = 99u;
+    const ma_lane_t *L = &mal[l];
+    track_t *t = ma_track(l);
+    uint8_t lst[16];
+    ma_out_t o[16];
+    int32_t x0 = 8, w = 14, h = 40, gy;
+    uint16_t c = mz_lc(ln, 100), cd = mz_lc(ln, 45);
+    const char *info = 0;
+    n = ma_notes(t, L, lst);
+    if (!n) {                                           /* (no keys: a C E G to see the shape by) */
+        lst[0] = 60, lst[1] = 64, lst[2] = 67, n = 3;
+        info = "NO KEYS: SHOWN ON C E G";
+    }
+    if (L->v[MA_SRC] == MAS_PLAYED) {                   /* PLAYED: the captured pattern, its notes by their places */
+        uint32_t pl = L->plen ? L->plen : 1u, mr = 1;
+        for (i = 0; i < L->pn; i++)
+            mr = L->ev[i].rank + 1u > mr ? L->ev[i].rank + 1u : mr;
+        cv_rect(x0, y, 224, h, TE_G1);
+        for (i = 0; i < L->pn && L->plen; i++) {
+            int32_t x = x0 + (int32_t)((uint32_t)L->ev[i].at * 224u / pl), ww = (int32_t)((uint32_t)L->ev[i].len * 224u / pl);
+            int32_t yy = y + h - 6 - (int32_t)(L->ev[i].rank * (uint32_t)(h - 8) / (mr > 1u ? mr - 1u : 1u));
+            cv_rect(x, yy, ww < 2 ? 2 : ww, 5, c);
+        }
+        cv_text(x0, y + h + 6, &FONT_S, mar[l].cap == 2u ? "CAPTURING: PLAY ON" : mar[l].cap ? "ARMED: THE FIRST KEY STARTS" :
+                L->pn ? "ANY CHORD PLAYS IT  REC: AGAIN" : "REC: CAPTURE OVER THE MOTION", mar[l].cap ? TE_COL[3] : TE_G3);
+        return;
+    }
+    mz_apv = *L;
+    if (!mz_apv.v[MA_SRC]) {                            /* (OFF: what ARP would play, drawn dim) */
+        mz_apv.v[MA_SRC] = MAS_ARP;
+        c = cd, cd = TE_G2;
+        info = "SOURCE OFF: K5 TO START";
+    }
+    spb = ma_spb(&mz_apv);
+    base = mz_arp_gate() ? ((uint32_t)L->v[MA_BAR] & 7u) * spb : 0u;   /* (GATE: the BAR edited) */
+    for (i = 0; i < 16u; i++) {
+        uint32_t s = base + i;
+        ma_eval(t, &mz_apv, s + (uint32_t)clamp(L->v[MA_OFFSET], 0, 15), lst, n, s / spb, spb, 0u, &o[i]);
+        if (o[i].on || o[i].tie) {
+            uint32_t j;
+            for (j = 0; j < o[i].n; j++)
+                lo = o[i].note[j] < lo ? o[i].note[j] : lo, hi = o[i].note[j] > hi ? o[i].note[j] : hi;
+        }
+    }
+    if (lo > hi)
+        lo = hi = 60;
+    if (mar[l].started && mar[l].step && L->v[MA_SRC])
+        cur = (mar[l].step - 1u) % 16u;
+    for (i = 0; i < 16u; i++) {                         /* the columns, a beat's four a shade apart */
+        int32_t x = x0 + (int32_t)i * w;
+        cv_rect(x, y, w - 1, h, (i / 4u) & 1u ? TE_G1 : RGB(36, 36, 52));
+        if (i == cur)
+            cv_rect(x, y + h, w - 1, 2, C_WHITE);
+    }
+    for (i = 0; i < 16u; i++) {
+        int32_t x = x0 + (int32_t)i * w;
+        uint32_t j;
+        if (!o[i].on) {
+            cv_rect(x + 3, y + h - 3, w - 7, 1, TE_G2);
+            continue;
+        }
+        for (j = 0; j < o[i].n; j++) {
+            int32_t yy = y + h - 7 - (int32_t)((o[i].note[j] - lo) * (uint32_t)(h - 10) / (hi > lo ? hi - lo : 1u));
+            uint16_t cc = i == cur ? C_WHITE : c;
+            if (o[i].rat > 1u) {                        /* a ratchet: split */
+                uint32_t r, rw = (uint32_t)(w - 2) / o[i].rat;
+                for (r = 0; r < o[i].rat; r++)
+                    cv_rect(x + 1 + (int32_t)(r * rw), yy, (int32_t)rw - 1, 5, cc);
+            } else {
+                cv_rect(x + 1, yy, w - 3 + (o[i].tie ? w : 0), 5, cc);   /* (a tie: into the next) */
+            }
+            if (o[i].tr)                                /* transposed: a mark above (up) or below (down) */
+                cv_rect(x + w / 2 - 2, o[i].tr == 1u ? yy - 3 : yy + 6, 3, 2, TE_COL[2]);
+            if (o[i].mut)
+                cv_rect(x + 1, yy, 2, 2, C_WHITE);
+        }
+    }
+    gy = y + h + 4;                                     /* the generators' rows */
+    {
+        const int16_t *v = mz_apv.v;
+        uint32_t rr, sd = 0;
+        for (rr = 0; rr < 4u; rr++) {
+            uint32_t g = rr == 0u ? (v[MA_SRC] == MAS_EUCLID ? MG_EUCLID : v[MA_SRC] == MAS_SEED ? MG_SEED : 0u) :
+                         rr == 1u ? (v[MA_TGEN] == MG_CYCLE ? 0u : (uint32_t)v[MA_TGEN]) :
+                         rr == 2u ? (v[MA_DGEN] ? (uint32_t)v[MA_DGEN] + 1u : 0u) : (v[MA_NGEN] ? (uint32_t)v[MA_NGEN] + 1u : 0u);
+            int32_t a = rr == 0u ? v[MA_RHITS] : rr == 1u ? v[MA_TA] : rr == 2u ? v[MA_DA] : v[MA_NA];
+            int32_t b = rr == 0u ? v[MA_RSTEPS] : rr == 1u ? v[MA_TB] : rr == 2u ? v[MA_DB] : v[MA_NB];
+            int32_t cc = rr == 0u ? v[MA_RROT] : rr == 1u ? v[MA_TC] : rr == 2u ? v[MA_DC] : v[MA_NC];
+            if (!g)
+                continue;
+            for (i = 0; i < 16u; i++) {
+                uint32_t s = base + i + (uint32_t)clamp(v[MA_OFFSET], 0, 15);
+                cv_rect(x0 + (int32_t)i * w + 2, gy, w - 5, 3, ma_gen(g, a, b, cc, s, sd, 0u) ? TE_COL[rr] : TE_G1);
+            }
+            gy += 6;
+        }
+    }
+    if (info && gy < y + h + 20)
+        cv_text(x0, gy + 2, &FONT_S, info, TE_G3);
+}
 static void mz_page_paint(const char *t)
 {
+    if (mz.scr == MZ_ARP) {                             /* ARP (§12.3): a page's four, the pattern under, every page */
+        uint32_t l = mesh_arp_lane(), pg = mz.arpp % MZ_ARP_N;
+        char r[20];
+        str_cpy(r, l ? "HARM " : "MS ", sizeof r);
+        fmt_int(r + str_len(r), (int32_t)pg + 1);
+        str_cpy(r + str_len(r), "/12 < >", sizeof r - str_len(r));
+        mz_headc(MZ_ARPT[pg], r, mz_lc(l ? LN_HARM : LN_MS, 100));
+        mz_knobrow(40);
+        if (mz_arp_gate()) {                            /* the BAR's 16, as the pads draw them */
+            uint32_t pat = mal[l].bar[(uint32_t)mal[l].v[MA_BAR] & 7u].pat, i;
+            for (i = 0; i < 16u; i++)
+                cv_rect(8 + (int32_t)i * 14, 101, 13, 6, (pat >> i) & 1u ? mz_lc(l ? LN_HARM : LN_MS, 100) : TE_G1);
+        }
+        mz_arp_pic(110);
+        mz_strip(MZ_STRIP_Y);
+        return;
+    }
     if (mz.scr == MZ_FX) {                              /* FX (s_fx, §11.3): a page's four, its picture under */
         char r[12];
         str_cpy(r, "FX 1/4  < >", sizeof r);
@@ -1514,6 +1733,17 @@ static uint32_t mz_sig(void)
         s = s * 31u + (uint32_t)mesh_v[k];
     if (mz.scr == MZ_FX)                                /* (the FX pages: the page, the picture's inputs) */
         s = s * 31u + mz.fxp * 7u + (uint32_t)stg.mode * 13u + (uint32_t)stg.rate * 17u + (uint32_t)stg.lim * 19u;
+    if (mz.scr == MZ_ARP) {                             /* (the ARP: the lane's values, its bars, the notes, the step) */
+        uint32_t l = mesh_arp_lane();
+        const uint8_t *b = (const uint8_t *)&mal[l];
+        s = s * 31u + mz.arpp * 7u + l * 3u + mar[l].cap * 5u + TSEL->nheld * 11u;
+        for (k = 0; k < (uint32_t)__builtin_offsetof(ma_lane_t, ev) + 6u * mal[l].pn; k++)
+            s = s * 33u + b[k];
+        for (k = 0; k < TSEL->nheld; k++)
+            s = s * 31u + TSEL->held[k];
+        if (mar[l].started)
+            s = s * 31u + mar[l].step % 16u;
+    }
     if (mz.scr == MZ_HOME) {
         mtr_update();
         s += (uint32_t)(mtr_lv[0] >> 2) * 1000373u + (uint32_t)(mtr_lv[1] >> 2) * 1000379u;
@@ -1554,6 +1784,8 @@ static void mesh_draw(void)
             mz_br_paint();
         else if (mz.scr == MZ_CHORD)
             mz_page_paint("CHORD");
+        else if (mz.scr == MZ_ARP)
+            mz_page_paint("ARP");
         else
             mz_page_paint("FX");
         cv_oy = 0;

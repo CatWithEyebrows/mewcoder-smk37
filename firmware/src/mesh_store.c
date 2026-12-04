@@ -38,8 +38,21 @@ typedef struct {
     int16_t mv[MESH_NV];
     char pname[2][10];                                 /* the CARRIER's and the LINE's names */
     vocset_t voc;
+    ma_lane_t arp[2];                                  /* (build 3: the ARP's two lanes, their bars and PLAYED) */
     uint32_t sum;
 } mesh_proj_t;
+typedef struct {                                       /* a build 1 / 2 project (no ARP): read, the ARP at its defaults */
+    uint32_t magic, size;
+    char name[10];
+    uint8_t sel, rsv;
+    int16_t g[PROJ_NG];
+    proj_trk_t t[2];
+    int16_t mv[MESH_NV];
+    char pname[2][10];
+    vocset_t voc;
+    uint32_t sum;
+} mesh_proj1_t;
+#define MPRJ_OLD ((uint32_t)sizeof(mesh_proj1_t))
 _Static_assert(sizeof(mesh_set_t) <= ST_PAYLOAD_MAX && sizeof(mesh_proj_t) <= ST_PAYLOAD_MAX, "Mesh: one sector each");
 
 static mesh_set_t mset __attribute__((section(".pool")));
@@ -140,9 +153,23 @@ static void mprj_capture(void)
     memcpy(mprj.pname, mz_pname, sizeof mprj.pname);
     vocset_fill();
     mprj.voc = vocset;
+    memcpy(mprj.arp, mal, sizeof mprj.arp);
     mprj.sum = mst_sum(&mprj, sizeof mprj);
 }
-static int mprj_ok(void) { return mprj.magic == MESH_PRJ_MAGIC && mprj.size == sizeof mprj && mprj.sum == mst_sum(&mprj, sizeof mprj); }
+static int mprj_ok(void)
+{
+    if (mprj.magic == MESH_PRJ_MAGIC && mprj.size == MPRJ_OLD &&      /* (an older Mesh project: the ARP at its defaults) */
+        ((const mesh_proj1_t *)(const void *)&mprj)->sum == mst_sum(&mprj, MPRJ_OLD)) {
+        uint32_t l;
+        for (l = 0; l < 2u; l++) {
+            ma_defaults(l);
+            mprj.arp[l] = mal[l];
+        }
+        mprj.size = sizeof mprj;
+        mprj.sum = mst_sum(&mprj, sizeof mprj);
+    }
+    return mprj.magic == MESH_PRJ_MAGIC && mprj.size == sizeof mprj && mprj.sum == mst_sum(&mprj, sizeof mprj);
+}
 static void mprj_apply(int boot)                       /* mprj into the working project (a load: as SLOOP's, project_apply) */
 {
     project_t *p = &autosave_buf;
@@ -165,13 +192,14 @@ static void mprj_apply(int boot)                       /* mprj into the working 
             mesh_set(i, mprj.mv[i]);
     memcpy(mz_pname, mprj.pname, sizeof mz_pname);
     mz_pname[0][9] = mz_pname[1][9] = 0;
+    memcpy(mal, mprj.arp, sizeof mal);                 /* (after the IDs: the lanes whole, not only the selected one's) */
     (void)vocset_take((const uint8_t *)&mprj.voc, sizeof mprj.voc);
     ui.force = 1;
 }
 static int mprj_read(uint32_t obj)
 {
     int n = st_load(obj, &mprj, sizeof mprj);
-    return n == (int)sizeof mprj && mprj_ok();
+    return (n == (int)sizeof mprj || n == (int)MPRJ_OLD) && mprj_ok();
 }
 static int mesh_proj_used(uint32_t k) { return (mprj_used >> (k % MESH_NPRJ)) & 1u; }
 static void mesh_proj_save(uint32_t k)

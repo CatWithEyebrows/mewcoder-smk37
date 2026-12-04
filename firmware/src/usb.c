@@ -2025,6 +2025,9 @@ static const uint16_t VOC_TRIM_Q12[19] = {[18] = 4096u};
 static uint16_t uin_pk[2];
 #endif
 static uint8_t uin_rt_l, uin_rt_r;                      /* this block's destinations (smk_vocoder.h UD_*: UD_N none) */
+#if SMK_MESH_BUILD
+static uint16_t uin_apk;                                /* the input's peak since the arp last took it (mesh_arp.h GATE VOICE) */
+#endif
 static int32_t uin_tg_l = 4096, uin_tg_r = 4096;        /* this block's TRIM L / R (Q12; 4096: 0 dB, exact) */
 static void uin_take(int32_t *out, int16_t *mono, uint32_t n)
 {
@@ -2109,6 +2112,10 @@ static void uin_take(int32_t *out, int16_t *mono, uint32_t n)
                 uin.mon_ll = vl, uin.mon_lr = vr;
                 ml = (uint32_t)(vl < 0 ? -vl : vl), mr = (uint32_t)(vr < 0 ? -vr : vr);
                 pl = ml > pl ? ml : pl, pr = mr > pr ? mr : pr;   /* (the meters) */
+#if SMK_MESH_BUILD
+                uin_apk = (uint16_t)(ml > uin_apk ? (ml > 32768u ? 32768u : ml) : uin_apk);
+                uin_apk = (uint16_t)(mr > uin_apk ? (mr > 32768u ? 32768u : mr) : uin_apk);
+#endif
                 if (rl == rr) {
                     if (rl < UD_N)
                         uin_dst[rl][i] = (int16_t)((vl + vr) >> 1);

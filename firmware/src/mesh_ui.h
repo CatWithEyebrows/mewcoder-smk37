@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Mewcoder Mesh: the shell's entry points (mesh_ui.c), for the kept UI files included before it (felucca.c) */
 #pragma once
-enum { MZ_NONE, MZ_HOME, MZ_MS, MZ_CHORD, MZ_FX, MZ_SAVE, MZ_BROWSE };
+enum { MZ_NONE, MZ_HOME, MZ_MS, MZ_CHORD, MZ_FX, MZ_SAVE, MZ_BROWSE, MZ_ARP };
 #define MESH_NTPL_N 5u                  /* the MS patch templates (mesh_store.c MESH_TPL) */
 #define MESH_NPAT 8u                    /* user MS patches */
 #define MESH_NPRJ 4u                    /* projects */
@@ -16,6 +16,7 @@ static int mesh_kept_draw(void);
 static void mesh_punch_draw(void);
 static int mesh_punch_leds(void);                /* the punch pages' pad lights (0: not up) */               /* the punch pages (FX held / PERFORM): the effects, page 2 */                 /* the kept pages (ARP, SCALE, GLOBAL ...) in the Mesh look: 0 not one */
 static void mesh_buttons(uint32_t *pressed, uint32_t *home);
+static uint32_t mesh_ly_used;                    /* layer buttons the shell used this press (ui_input.c layers_input: no tap) */
 static void mesh_knobs(void);
 static void mesh_perf_knobs(void);
 static void mesh_pads(uint32_t h);

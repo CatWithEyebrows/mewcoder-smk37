@@ -79,6 +79,7 @@ static void ms_pins(void)
                                                      * is keyed by the drum track's kick, which Mesh has not) */
     if (mesh_v[MID_INPAIR])
         voc_inr = voc_inl;
+    ma_mlen = (uint8_t)mesh_v[MID_MLEN], ma_gpat = (uint8_t)mesh_v[MID_GPAT];   /* (the ARP: PLAYED's length, MS GATE) */
     trk[1].p[P_DLY] = mesh_v[MID_LINE + MID_FXSEND];    /* the LINE's sends: track 2's (smk_vocoder.h VOC_TRK_IN) */
     trk[1].p[P_REV] = mesh_v[MID_LINE + MID_REVSEND];
     stg.mode = (uint8_t)mesh_v[MID_SMODE], stg.time = (uint8_t)mesh_v[MID_STIME];   /* the FX STAGE (fx.c mesh_stage.h) */

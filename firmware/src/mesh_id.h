@@ -9,6 +9,8 @@
  *   MK_U8   a uint8_t of the vocoder / harmoniser / punch (p), 0 .. max; drawn as its menu row (mi = the MI_ item)
  *   MK_I16  an int16_t (p), min .. max
  *   MK_I8   an int8_t (p), min .. max
+ *   MK_ARP  the ARP's (0xC0 + MA_*, mesh_arp.h): the selected lane's (MS: track 3, HARM: track 1), so a value is a
+ *           lane's as the motion that records it is; GATE 2's three are the BAR being edited's
  * The MS voice plays (ms_voice.c): the CARRIER's LP CUT / PEAK are the menu's CARRIER > CUTOFF / RESO, its ENVELOPES'
  * ATTACK .. RELEASE (EG 2) track 3's ADSR, LEVEL .. REV SEND track 3's; what is not built yet is drawn dim (mesh_live).
  * Included by mesh_ui.c (after ui_menu.c, ui_vpage.c, ui_hpage.c). */
@@ -17,7 +19,7 @@
 #error "mesh_id.h: the Mesh build only"
 #endif
 
-enum { MK_OWN, MK_TP, MK_G, MK_U8, MK_I16, MK_I8 };
+enum { MK_OWN, MK_TP, MK_G, MK_U8, MK_I16, MK_I8, MK_ARP };
 
 /* the MS patch's IDs (CARRIER 0x00.., LINE the same + MID_LINE); a page row is four of them */
 enum {
@@ -64,6 +66,7 @@ enum {
     MID_END
 };
 #define MESH_NV 256u
+_Static_assert(MID_END <= MID_ARP && MID_ARP + MA_N <= MESH_NV, "mesh_id.h: the ARP's IDs after the rest");
 
 static int16_t mesh_v[MESH_NV] __attribute__((section(".pool")));   /* MK_OWN values (the project keeps them; the pool:
                                                            * .data + .bss is full; set at boot, mesh_store_boot) */
@@ -99,6 +102,26 @@ static const char *const NM_STIME[] = {"1/32", "1/16T", "1/16", "1/16D", "1/8T",
                                        "1/2", "25ms", "50ms", "75ms", "100ms", "150ms", "200ms", "300ms", "400ms",
                                        "500ms", "750ms", "1s"};
 static const char *const NM_SLIM[] = {"SAFE", "H949"};
+static const char *const NM_ASRC[] = {"OFF", "ARP", "EUCLID", "SEED", "PLAYED"};
+static const char *const NM_ASTY[MST_N] = {"UP", "DOWN", "UP-DOWN", "DOWN-UP", "UP & DN", "DN & UP", "CONVERGE",
+                                           "DIVERGE", "CON+DIV", "PINKY UP", "PINKY UD", "THUMB UP", "THUMB UD",
+                                           "AS PLAYED", "CHORD", "RANDOM", "RND OTHER", "RND ONCE", "WALK", "REPEAT"};
+static const char *const NM_ARATE[MA_RATE_N] = {"1/1", "1/2", "1/4", "1/8", "1/16", "1/32", "1/64", "1/4T", "1/8T",
+                                                "1/16T", "1/32T", "1/64T", "1/4D", "1/8D", "1/16D", "1/32D", "FREE"};
+static const char *const NM_AOM[] = {"UP", "DOWN", "UP-DOWN", "ALT"};
+static const char *const NM_ART[] = {"OFF", "NOTE", "BAR"};
+static const char *const NM_AVAR[] = {"A", "B", "C", "D", "E", "F", "G", "H"};
+static const char *const NM_ATGEN[] = {"OFF", "CYCLE", "EUCLID", "SEED"};
+static const char *const NM_AGEN[] = {"OFF", "EUCLID", "SEED"};
+static const char *const NM_ADEP[] = {"1", "2", "3", "4", "5", "6", "7", "ANY"};
+static const char *const NM_AFROM[] = {"KEYS", "CHORD", "TRACKER"};
+static const char *const NM_AGATE[] = {"KEYS", "VOICE", "PATTERN", "MS GATE"};
+static const char *const NM_AQ[] = {"OFF", "1/32", "1/16", "1/8"};
+static const char *const NM_ABAR[] = {"BAR 1", "BAR 2", "BAR 3", "BAR 4", "BAR 5", "BAR 6", "BAR 7", "BAR 8"};
+static const char *const NM_AMOVE[] = {"NONE", "ROTATE", "HITS", "SEED"};
+static const char *const NM_AAND[] = {"OFF", "AND"};
+static const char *const NM_AVEL[] = {"PLAYED", "FIXED", "RAMP", "ACCENT"};
+static const char *const NM_AORD[] = {"NOTE", "PLAYED"};
 static const char *const NM_GPAT[] = {"1", "2", "3", "4", "5", "6", "7", "8"};
 
 #define MD(l, f, lo, hi, df, n) {l, f, lo, hi, df, n, 0}
@@ -181,6 +204,66 @@ static const mesh_id_t MESH_GL[MID_END - MID_GSWEEP] = {
 };
 _Static_assert(sizeof MESH_GL / sizeof MESH_GL[0] == MID_END - MID_GSWEEP, "MESH_GL: one row an ID");
 
+/* the ARP's (MK_ARP, 0xC0 + MA_*; the generators' A / B / C read HITS / STEPS / ROTATE under EUCLID, DENSITY (of 16)
+ * / LENGTH / SEED under SEED: the page names them as they are) */
+#define AID(l, f, lo, hi, df, n) {MD(l, f, lo, hi, df, n), MK_ARP, 0, 0, 0, 0}
+static const mesh_id_t MESH_ARP[MA_N] = {
+    AID("SOURCE", F_ENUM, 0, 4, MAS_OFF, NM_ASRC), AID("STYLE", F_ENUM, 0, MST_N - 1, MST_UP, NM_ASTY),
+    AID("RATE", F_ENUM, 0, MA_RATE_N - 1, 4, NM_ARATE), AID("GATE %", F_INT, 5, 100, 50, 0),
+    AID("OCTAVES", F_INT, 1, 4, 1, 0), AID("OCT DIR", F_ENUM, 0, 3, 0, NM_AOM), AID("REPEATS", F_INT, 1, 4, 1, 0),
+    AID("SWING %", F_INT, 0, 100, 0, 0),
+    AID("STEPS", F_INT, 0, 8, 0, 0), AID("DIST", F_INT, -12, 12, 1, 0), AID("RETRIG", F_ENUM, 0, 2, 1, NM_ART),
+    AID("OFFSET", F_INT, 0, 15, 0, 0),
+    AID("MUTATE %", F_INT, 0, 100, 0, 0), AID("DEVIATE %", F_INT, 0, 100, 0, 0), AID("VAR A-H", F_ENUM, 0, 7, 0, NM_AVAR),
+    AID("SEED", F_INT, 0, 999, 0, 0),
+    AID("TRANSPOSE", F_ENUM, 0, 3, 0, NM_ATGEN), AID("T HITS", F_INT, 0, 16, 4, 0), AID("T STEPS", F_INT, 1, 16, 8, 0),
+    AID("T ROT", F_INT, 0, 999, 0, 0),
+    AID("DEVIATE", F_ENUM, 0, 2, 0, NM_AGEN), AID("D HITS", F_INT, 0, 16, 3, 0), AID("D STEPS", F_INT, 1, 16, 8, 0),
+    AID("D ROT", F_INT, 0, 999, 0, 0),
+    AID("NOTES", F_ENUM, 0, 2, 0, NM_AGEN), AID("N HITS", F_INT, 0, 16, 3, 0), AID("N STEPS", F_INT, 1, 16, 8, 0),
+    AID("DEPTH", F_ENUM, 0, 7, 0, NM_ADEP),
+    AID("FROM", F_ENUM, 0, 2, 0, NM_AFROM), AID("GATE", F_ENUM, 0, 3, 0, NM_AGATE),
+    AID("QUANT", F_ENUM, 0, 3, 2, NM_AQ), AID("N ROT", F_INT, 0, 999, 0, 0),
+    AID("CYCLE", F_INT, 1, 8, 1, 0), AID("BAR", F_ENUM, 0, 7, 0, NM_ABAR), AID("MOVE", F_ENUM, 0, 3, 0, NM_AMOVE),
+    AID("AMOUNT", F_INT, -8, 8, 1, 0),
+    AID("BAR VAR", F_ENUM, 0, 7, 0, NM_AVAR), AID("BAR HITS", F_INT, 0, 16, 0, 0), AID("BAR ROT", F_INT, 0, 15, 0, 0),
+    AID("V + PAT", F_ENUM, 0, 1, 0, NM_AAND),
+    AID("STEPS", F_INT, 2, 16, 16, 0), AID("HITS", F_INT, 0, 16, 7, 0), AID("ROTATE", F_INT, 0, 999, 0, 0),
+    AID("ACCENT", F_INT, 0, 16, 4, 0),
+    AID("VEL", F_ENUM, 0, 3, MVL_FIXED, NM_AVEL), AID("DECAY %", F_INT, 0, 100, 0, 0),
+    AID("HOLD", F_ENUM, 0, 1, 0, NM_ONOFF2), AID("ORDER", F_ENUM, 0, 1, 0, NM_AORD),
+    AID("FREE MS", F_INT, 20, 2000, 250, 0),
+};
+static uint32_t mesh_arp_lane(void) { return ma_lane_of(TSEL); }
+static int16_t *mesh_arp_ref(uint32_t i)                    /* the value an ARP ID is (GATE 2's: the BAR's) */
+{
+    ma_lane_t *L = &mal[mesh_arp_lane()];
+    ma_bar_t *b = &L->bar[(uint32_t)L->v[MA_BAR] & 7u];
+    static int16_t view;
+    if (i == MA_BVAR)
+        view = b->var;
+    else if (i == MA_BHITS)
+        view = b->hits;
+    else if (i == MA_BROT)
+        view = b->rot;
+    else
+        return &L->v[i % MA_N];
+    return &view;
+}
+static void mesh_arp_put(uint32_t i, int32_t v)
+{
+    ma_lane_t *L = &mal[mesh_arp_lane()];
+    ma_bar_t *b = &L->bar[(uint32_t)L->v[MA_BAR] & 7u];
+    if (i == MA_BVAR)
+        b->var = (uint8_t)v;
+    else if (i == MA_BHITS)
+        b->hits = (uint8_t)v;
+    else if (i == MA_BROT)
+        b->rot = (uint8_t)v;
+    else
+        L->v[i % MA_N] = (int16_t)v;
+}
+
 /* the descriptor of an ID; 0 for none */
 static const mesh_id_t *mesh_id(uint32_t id)
 {
@@ -188,6 +271,8 @@ static const mesh_id_t *mesh_id(uint32_t id)
         return (id & 0x3Fu) < MID_MS_N ? &MESH_MS[id & 0x3Fu] : 0;
     if (id >= MID_GSWEEP && id < MID_END)
         return &MESH_GL[id - MID_GSWEEP];
+    if (id >= MID_ARP && id < MID_ARP + MA_N)
+        return &MESH_ARP[id - MID_ARP];
     return 0;
 }
 /* the LINE's MS IDs are its own values (MK_OWN) until build 4: the carrier's links above are the CARRIER's only */
@@ -198,6 +283,8 @@ static int32_t mesh_get(uint32_t id)
     const mesh_id_t *m = mesh_id(id);
     if (!m)
         return 0;
+    if (m->kind == MK_ARP)
+        return *mesh_arp_ref(id - MID_ARP);
     if (mesh_line(id) || m->kind == MK_OWN)
         return mesh_v[id & 0xFFu];
     switch (m->kind) {
@@ -214,6 +301,10 @@ static void mesh_set(uint32_t id, int32_t v)
     if (!m)
         return;
     v = clamp(v, m->d.min, m->d.max);
+    if (m->kind == MK_ARP) {
+        mesh_arp_put(id - MID_ARP, v);
+        return;
+    }
     if (mesh_line(id) || m->kind == MK_OWN) {
         mesh_v[id & 0xFFu] = (int16_t)v;
         return;
@@ -312,4 +403,5 @@ static void mesh_defaults(void)                            /* the own values to 
             mesh_v[i] = m->d.def;
     }
     voc_inl = VR_VOX, voc_inr = VR_T2;                     /* (INPUT: IN 1 the voice to both units, IN 2 the LINE) */
+    ma_defaults(0), ma_defaults(1);                        /* (the ARP: both lanes') */
 }
