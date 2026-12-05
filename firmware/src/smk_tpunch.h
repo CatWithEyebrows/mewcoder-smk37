@@ -82,6 +82,9 @@ static int tp_page_on(void) { return tp_on && stem_layout; }   /* (the UI: this 
                                                          * single out keeps its own page, the rings or not) */
 /* the page the punch shows: Mesh always this one (its own punch pages, the owner 2026-12-04: never the 27 keys; the
  * pads pick an effect as here whether the stems or the master play it) */
+#ifndef SMK_MESH_BUILD                          /* (the host tests include this without core.h) */
+#define SMK_MESH_BUILD 0
+#endif
 static int tp_page_ui(void) { return SMK_MESH_BUILD || tp_page_on(); }
 /* the stems the punch acts on (the punch's page 2, smk37-devtools punch-page2-spec.md §2): bit 0..2 T1..T3, bit 3 the
  * drums (every drum stem); a stem off plays dry, keeps no ring and runs no tp_x, its memory the others'. All on: as

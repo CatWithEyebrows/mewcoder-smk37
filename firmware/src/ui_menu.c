@@ -1070,7 +1070,11 @@ UI_SMALL static void draw_menu(void)
     cv_text(4, 1, &FONT_S, ui.menu == 2 ? "ABOUT" : "MENU", C_HI);
 #endif
     if (ui.menu != 2) {                             /* the section and its number, as a page's "ENV DEST 2/2" */
+#if SMK_MESH_BUILD
         char t[24];                                 /* ("BRIDGE TONE 10/18": 18 with its end; t[16] overran it) */
+#else
+        char t[16];                                 /* (FM-1 byte-identical: its sections fit) */
+#endif
         str_cpy(t, MS_NAME[sec], 16);
         str_cpy(t + str_len(t), " ", 2);
         fmt_int(t + str_len(t), (int32_t)sec + 1);

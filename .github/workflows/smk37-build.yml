@@ -221,6 +221,7 @@ jobs:
       - name: 3. FM-1, byte-identical to the baseline
         run: |
           sh build.sh > out/build-fm1.log 2>&1 || { tail -50 out/build-fm1.log; exit 1; }
+          set -o pipefail                # (a mismatch fails the step: the tee alone hid it, CI 47459263995)
           sha256sum -c ../fm1-reference.sha256 | tee out/fm1-identical.txt
 
       - name: 4. Host and web tests (FM-1 built last)
