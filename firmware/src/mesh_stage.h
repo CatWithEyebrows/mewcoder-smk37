@@ -35,14 +35,14 @@ static const uint8_t STG_NUM[STG_SYNC_N] = {1, 1, 1, 3, 1, 1, 3, 2, 1, 3, 2};   
 static const uint8_t STG_DEN[STG_SYNC_N] = {8, 6, 4, 8, 3, 2, 4, 3, 1, 2, 1};   /* 1/8T 1/8 1/8D 1/4T 1/4 1/4D 1/2 */
 static const uint16_t STG_MS[STG_TIME_N - STG_SYNC_N] = {25, 50, 75, 100, 150, 200, 300, 400, 500, 750, 1000};
 /* TIME in samples at the tempo, before the ceiling (the page greys a synced time past 1 s) */
-static uint32_t stg_len_raw(uint32_t t)
+static TAILINL uint32_t stg_len_raw(uint32_t t)       /* (TAILINL: stg_block runs in .ram_hot, no calls out) */
 {
     uint32_t bpm = song.g[G_BPM] > 0 ? (uint32_t)song.g[G_BPM] : 120u;
     if (t < STG_SYNC_N)
         return (uint32_t)FS * 60u * STG_NUM[t] / (STG_DEN[t] * bpm);
     return (uint32_t)FS * STG_MS[(t - STG_SYNC_N) % (STG_TIME_N - STG_SYNC_N)] / 1000u;
 }
-static uint32_t stg_len(void)
+static TAILINL uint32_t stg_len(void)
 {
     uint32_t s = stg_len_raw(stg.time % STG_TIME_N);
     return s < 16u ? 16u : s > STG_MAX ? STG_MAX : s;
@@ -66,7 +66,7 @@ static TAILINL int32_t stg_fade(uint32_t ph, uint32_t len)   /* Q15: up over the
 }
 /* once a block, before the samples: the mode (a change starts its segment and glide afresh), the reads' delays, the
  * feedback's gain */
-static void stg_block(void)
+static TAILINL void stg_block(void)
 {
     uint32_t m = stg.mode % STG_NMODE, k;
     int32_t li = clamp(stg.low + HM_LOW_0, 0, HM_LOW_N - 1), hi = clamp(stg.high + HM_HIGH_0, 0, HM_HIGH_N - 1), fb;
