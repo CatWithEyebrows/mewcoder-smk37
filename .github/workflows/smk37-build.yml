@@ -95,6 +95,15 @@ jobs:
           path: basecache/fm1
           key: base-fm1-${{ env.BASE }}-${{ steps.day.outputs.day }}
 
+      - name: The build's name (the artifact, the package, the editor; never renamed after the build)
+        run: |
+          h=$(git rev-parse --short=7 HEAD)
+          case "${{ github.ref_name }}" in
+            mesh) a="mewcoder-mesh-$h"; p="$a"; e="$a-editor" ;;
+            *) a="sloop-smk37-${{ github.sha }}"; p=sloop-smk37-elite-vocoder; e="" ;;   # (the other branches as before)
+          esac
+          { echo "BUILD_NAME=$a"; echo "PKG_NAME=$p"; echo "EDITOR_NAME=$e"; } >> "$GITHUB_ENV"; echo "$a / $p.fwsc"
+
       - name: 1. Baseline (upstream ${{ env.BASE }}, FM-1)
         run: |
           if [ -s basecache/fm1/fm1-reference.sha256 ] && [ -s basecache/tests/base-tests.log ]; then
@@ -163,7 +172,7 @@ jobs:
           BOARD=smk37 MODEL=elite FELUCCA_CDC=1 FELUCCA_CDC_ON=1 SMK_UAC_IN_PROBE=1 SMK_VOC_LEAN=1 FELUCCA_SLICE=1 \
             SMK_HARM_BUILD=$hb SMK_MESH_BUILD=$mb sh build.sh \
             > out/build-smk37-elite-voc.log 2>&1 || { tail -50 out/build-smk37-elite-voc.log; exit 1; }
-          cp build/sloop-smk37-elite.fwsc out/sloop-smk37-elite-vocoder.fwsc
+          cp build/sloop-smk37-elite.fwsc "out/$PKG_NAME.fwsc"   # (named for the build from the start: never renamed)
           gzip -9c build/felucca.dis > out/felucca-vocoder.dis.gz
           tail -3 out/build-smk37-elite-voc.log
           ls -l out/*.fwsc
@@ -185,7 +194,7 @@ jobs:
             *) v="2.8.4-smk37-$h" ;;
           esac
           if [ "$VOC_ONLY" = true ]; then      # (the vocoder branch: its own package's site and editor)
-            python3 web/make_site.py out/sloop-smk37-elite-vocoder.fwsc "$v" out/installer-elite > /dev/null
+            python3 web/make_site.py "out/$PKG_NAME.fwsc" "$v" out/installer-elite > /dev/null
             mkdir -p out/installer-pro/webapp/editor
             cp out/installer-elite/webapp/editor/sloop-editor.html out/installer-pro/webapp/editor/
           else
@@ -199,7 +208,11 @@ jobs:
           mkdir -p out/tools        # the backup prep and the installer (Python 3 with mido and python-rtmidi)
           cp tools/smk_backup_prep.py tools/fm1_install.py out/tools/
           # the editor of this branch, one file for the disk (the same for every model): open it in Chrome / Edge
+          if [ -n "$EDITOR_NAME" ]; then      # (as the releases: <name>.fwsc, <name>-editor.html)
+            cp out/installer-pro/webapp/editor/sloop-editor.html "out/$EDITOR_NAME.html"
+          else
           cp out/installer-pro/webapp/editor/sloop-editor.html "out/sloop-editor-$v.html"
+          fi
 
       - name: 3. FM-1, byte-identical to the baseline
         run: |
@@ -221,7 +234,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: sloop-smk37-${{ github.sha }}
+          name: ${{ env.BUILD_NAME || format('sloop-smk37-{0}', github.sha) }}   # (a failure before the name step)
           path: out/
           retention-days: 30
 
