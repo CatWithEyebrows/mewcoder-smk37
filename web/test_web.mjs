@@ -1370,10 +1370,28 @@ async function editorSongFile() {
   done();
 }
 
+/* the source as the editor's builds compile it: the Mewcoder Mesh branches (#if SMK_MESH_BUILD .. #else / #endif) out */
+function noMesh(src) {
+  const out = [];
+  let skip = false, depth = 0;
+  for (const ln of src.split("\n")) {
+    const t = ln.trim();
+    if (!skip) {
+      if (/^#if\s+SMK_MESH_BUILD\b/.test(t)) { skip = true; depth = 0; continue; }
+      out.push(ln);
+      continue;
+    }
+    if (/^#if/.test(t)) depth++;
+    else if (/^#endif/.test(t)) { if (depth === 0) skip = false; else depth--; }
+    else if (/^#else/.test(t) && depth === 0) skip = false;
+  }
+  return out.join("\n");
+}
+
 /* ------------------------------------- SLOOP 2.7: your theme (v11, backup object 11) --- */
 async function editorTheme() {
   const C = E.CMD, T = E.THEME;
-  const gfx = readFileSync(join(HERE, "../firmware/src/gfx.c"), "utf8");
+  const gfx = noMesh(readFileSync(join(HERE, "../firmware/src/gfx.c"), "utf8"));
   const rgb = (s) => [...s.matchAll(/RGB\((\d+), (\d+), (\d+)\)/g)].map((m) => [+m[1], +m[2], +m[3]]);
   const pals = [...gfx.matchAll(/\{"(\w+)", \{(RGB[^}]*)\}\}/g)].map((m) => [m[1], rgb(m[2])]);
   const tdef = rgb((/TE_COL_DEF\[4\] = \{([^}]*)\}/.exec(gfx) || [])[1] || "");
