@@ -98,10 +98,14 @@ jobs:
       - name: The build's name (the artifact, the package, the editor; never renamed after the build)
         run: |
           h=$(git rev-parse --short=7 HEAD)
-          case "${{ github.ref_name }}" in
-            mesh) a="mewcoder-mesh-$h"; p="$a"; e="$a-editor" ;;
-            *) a="sloop-smk37-${{ github.sha }}"; p=sloop-smk37-elite-vocoder; e="" ;;   # (the other branches as before)
+          case "${{ github.ref_name }}" in     # (Mewcoder, Mewcoder + Harmoniser, Mewcoder Mesh: <name>.fwsc and
+            mesh) a="mewcoder-mesh-$h" ;;      #  <name>-editor.html in the artifact <name>, as the releases)
+            harmoniser) a="mewcoder-harmoniser-$h" ;;
+            mewcoder|uac-in) a="mewcoder-$h" ;;
+            *) a="" ;;
           esac
+          if [ -n "$a" ]; then p="$a"; e="$a-editor"
+          else a="sloop-smk37-${{ github.sha }}"; p=sloop-smk37-elite-vocoder; e=""; fi   # (the other branches as before)
           { echo "BUILD_NAME=$a"; echo "PKG_NAME=$p"; echo "EDITOR_NAME=$e"; } >> "$GITHUB_ENV"; echo "$a / $p.fwsc"
 
       - name: 1. Baseline (upstream ${{ env.BASE }}, FM-1)
