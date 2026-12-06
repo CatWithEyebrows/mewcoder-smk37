@@ -81,7 +81,7 @@ static const char *const MZ_FXL[2][MZ_FXP_N][4] = {   /* the labels: the knobs' 
     {{"MODE", "TIME", "FDBK", "RET"}, {"LOW", "HIGH", "LIMIT", "RATE"}, {"SIZE", "DAMP", "RET", "H>REV"},
      {"V>STG", "L>STG", "V>REV", "L>REV"}, {"M>STG", "M>REV", "RET", "H>REV"}, {"A ON", "B ON", "SW FL", "SWEEP"},
      MZ_SLS, MZ_SLS, {"PHNS", "PNCH", "", ""}}};
-/* the MS engine for the pads' LEDs and the MG tile (mesh-ui-spec.md 5.3a, 12.3a): 0 the CARRIER, 1 the LINE. ms_voice.c
+/* the MS engine for the pads' LEDs (mesh-ui-spec.md 5.3a, 12.3a): 0 the CARRIER, 1 the LINE. ms_voice.c
  * gathers a block into ms_led_acc (the voices, ms_line), ms_block publishes it to ms_led and starts the next */
 typedef struct {
     uint32_t age, mgph;                 /* the newest voice's note; the MG's phase */
@@ -1109,8 +1109,8 @@ static void mz_legend(void)
 }
 /* the header: the page's title as a filled tag in its unit's colour (grey: no one unit's), the context right; a
  * message takes the line */
-static int32_t mz_hd_rsv;                              /* the header: px kept left of the context (the MG tile, the
-                                                         * ARP's squares), the HOLD badge clear of it */
+static int32_t mz_hd_rsv;                              /* the header: px kept left of the context (the ARP's
+                                                         * squares), the HOLD badge clear of it */
 static void mz_headc(const char *t, const char *r, uint16_t c)
 {
     if (mz.msg_t || ui.msg_t) {
@@ -1136,26 +1136,6 @@ static void mz_pgsq(int32_t x, int32_t y, int32_t sz, int32_t step, uint32_t n, 
             cv_rect(xi - 1, y - 1, sz + 2, sz + 2, C_WHITE);
         cv_rect(xi, y, sz, sz, (dark >> i) & 1u ? TE_G1 : mz_mix(MZ_PGRGB[i][0], MZ_PGRGB[i][1], MZ_PGRGB[i][2], i == on ? 100u : 40u));
     }
-}
-/* the MG's wave at a phase (as ms_voice.c ms_mg) */
-static int32_t mz_mgw(uint32_t w, uint32_t ph)
-{
-    int32_t s = (int32_t)(ph >> 16) - 32768;
-    return w == 0u ? osc_tri(ph) : w == 1u ? s : w == 2u ? -s : ph & 0x80000000u ? 32767 : -32767;
-}
-/* the MS header's MG tile (5.3a): 24 x 18, the wave dim, a dot where the MG is */
-static void mz_mg_tile(int32_t x, int32_t y)
-{
-    const ms_led_t *L = &ms_led[mz.line ? 1 : 0];
-    uint32_t w = (uint32_t)mesh_get((mz.line ? MID_LINE : 0u) + MID_MGWAVE) & 3u, i, st = 0xFFFFFFFFu / 22u;
-    uint16_t pc = mz_mix(MZ_PGRGB[4][0], MZ_PGRGB[4][1], MZ_PGRGB[4][2], 100u), pd = mz_mix(MZ_PGRGB[4][0], MZ_PGRGB[4][1], MZ_PGRGB[4][2], 45u);
-    cv_rect(x, y, 24, 18, TE_G1);
-    for (i = 0; i < 22u; i++)
-        cv_rect(x + 1 + (int32_t)i, y + 9 - mz_mgw(w, i * st) * 7 / 32767, 1, 1, pd);
-    i = L->mgph / st;
-    if (i > 21u)
-        i = 21u;
-    cv_rect(x + (int32_t)i, y + 8 - mz_mgw(w, L->mgph) * 7 / 32767, 3, 3, pc);
 }
 /* ARP HOLD for the selected lane (MS / HARM), always in sight: a tile in the lane's colour on, grey off; centred
  * between the title and the context, at the screen's middle when it fits there; left out where it cannot fit */
@@ -1324,19 +1304,9 @@ static void mz_ms_paint(void)
     const char *pn = mz_pname[mz.line ? 1 : 0];
     uint16_t uc = mz.line ? MZ_LINE_C : mz_lc(LN_MS, 100), um = mz.line ? mz_mix(MZ_LINE_RGB, 66) : mz_lc(LN_MS, 66);
     char r[24];
-    int32_t room;
     str_cpy(r, mesh_get(base + MID_TYPE) ? "MS-10 " : "MS-20 ", sizeof r);
     str_cpy(r + str_len(r), pn[0] ? pn : "", sizeof r - str_len(r));
-    room = 236 - (text_w(&FONT_M, mz.line ? "LINE" : "CARRIER") + 10) - (text_w(&FONT_S, "HOLD") + 22) - 28;   /* (the
-                                                         * name's room beside the tag, HOLD, the MG tile) */
-    if (text_w(&FONT_S, r) > room && pn[0])
-        str_cpy(r, pn, sizeof r);                       /* (the prefix goes first) */
-    mz_fit(r, r, &FONT_S, room);
-    mz_hd_rsv = 28;
     mz_headc(mz.line ? "LINE" : "CARRIER", r, uc);
-    mz_hd_rsv = 0;
-    if (!mz.msg_t && !ui.msg_t)
-        mz_mg_tile(236 - text_w(&FONT_S, r) - 28, 1);
     {
         const char *t[4] = {MSP_G[(pg + MID_PAGES_N - 1u) % MID_PAGES_N][1], MSP_G[pg][0], MSP_G[pg][1],
                             MSP_G[(pg + 1u) % MID_PAGES_N][0]};
@@ -2188,8 +2158,6 @@ static uint32_t mz_sig(void)
         }
     }
     s = s * 31u + (uint32_t)mal[mesh_arp_lane()].v[MA_HOLD] * 7u + mesh_arp_lane();   /* (the header's HOLD badge) */
-    if (mz.scr == MZ_MS)                                /* (the MG tile: 16 places a cycle, its wave) */
-        s = s * 31u + (ms_led[mz.line ? 1 : 0].mgph >> 28) + (uint32_t)mesh_get((mz.line ? MID_LINE : 0u) + MID_MGWAVE) * 17u;
     if (mz.scr == MZ_FX)                                /* (the FX pages: the page, the picture's inputs) */
         s = s * 31u + mz.fxp * 7u + (uint32_t)stg.mode * 13u + (uint32_t)stg.rate * 17u + (uint32_t)stg.lim * 19u;
     if (mz.scr == MZ_ARP) {                             /* (the ARP: the lane's values, its bars, the notes, the step) */
