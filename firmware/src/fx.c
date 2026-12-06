@@ -2359,18 +2359,17 @@ static void __attribute__((noinline)) mesh_outs(const int32_t *ml, const int32_t
             int32_t *dl = stem_stage[2u * p], *dr = stem_stage[2u * p + 1u];
             for (i = 0; i < n; i++)
                 dl[i] = a[i], dr[i] = b[i];
-            if (s != MO_WET) {                          /* (WET: the master's punch-ins, already in it) */
-                if (r < tp.n && tp_ring[r])
-                    for (i = 0; i < n; i++) {
-                        int32_t dq, e = tp_xs(r, i, (dl[i] >> 1) + (dr[i] >> 1), &dq);
-                        if (dq != 32768)
-                            dl[i] = (int32_t)(((int64_t)dl[i] * dq) >> 15) + e,
-                            dr[i] = (int32_t)(((int64_t)dr[i] * dq) >> 15) + e;
-                    }
-                r++;
-            }
-            if (s == sel && sel != MO_WET)
-                mout_l = dl, mout_r = dr;                   /* (MAIN OUT: the pair as staged, punched) */
+            if (r < tp.n && tp_ring[r])                 /* (every pair its ring, WET too: no master pair beside
+                                                         * the stems; the master plays the tonal ones only) */
+                for (i = 0; i < n; i++) {
+                    int32_t dq, e = tp_xs(r, i, (dl[i] >> 1) + (dr[i] >> 1), &dq);
+                    if (dq != 32768)
+                        dl[i] = (int32_t)(((int64_t)dl[i] * dq) >> 15) + e,
+                        dr[i] = (int32_t)(((int64_t)dr[i] * dq) >> 15) + e;
+                }
+            r++;
+            if (s == sel)
+                mout_l = dl, mout_r = dr;                   /* (MAIN OUT, the headphones: the pair as staged, punched) */
         }
         if (st) {
             stem_sm0 = stem_sm1 = STLV_Q12[stem_lv % STLV_N];   /* (STEM LEVEL's, as the other builds') */

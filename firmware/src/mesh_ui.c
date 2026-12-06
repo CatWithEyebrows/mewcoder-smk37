@@ -1296,7 +1296,7 @@ static void mz_out_pic(int32_t y)
     cv_text(8, y, &FONT_S, t, TE_G3);
     for (p = 0; p < np; p++) {
         int32_t x = 8 + (int32_t)p * 76, w = lay ? 72 : 224;
-        uint32_t ring = PS[lay][p] != 0u || lay == 3u, on = PS[lay][p] == sel || (!lay && !sel);
+        uint32_t ring = lay != 0u, on = PS[lay][p] == sel || (!lay && !sel);   /* (a stem layout: a ring a pair) */
         uint32_t len = ring ? (tp.n ? tp.cap * tp.s : 0u) : punch_cap;   /* (samples at 44.1 kHz) */
         uint16_t c = TE_COL[PC[lay][p]], cd = TE_DIM[PC[lay][p]];
         cv_rect(x, y + 14, w, 36, on ? c : cd);

@@ -31,6 +31,7 @@ static uint32_t punch_cap = PUNCH_N;
 #define PUNCH_M (punch_cap - 1u)
 #define PUNCH_CAP punch_cap
 static uint8_t tp_on;                    /* (smk_tpunch.h, after this file) */
+static uint8_t tp_stems;                 /* (smk_tpunch.h: Mesh, a stem layout with STEM PUNCH on: the rings play them) */
 static int tp_fx(int32_t fx);
 #else
 static int16_t punch_ring[PUNCH_N] __attribute__((section(".pool")));
@@ -255,7 +256,7 @@ static TAILINL void punch_process(int32_t *l, int32_t *r, uint32_t n)
     int32_t want = PUNCH_REQ, pstep;
     uint32_t beat, step, echo_d, binc, fdec;
 #if BOARD_SMK37
-    if (tp_on && tp_fx(want))
+    if ((tp_on || tp_stems) && tp_fx(want))
         want = -1;                                      /* (STEM FX: the rhythmic ones play on the stems) */
 #endif
     static int32_t kl[CTL], kr[CTL];                    /* (static: the ISR stack is small) */
@@ -290,6 +291,10 @@ static TAILINL void punch_process(int32_t *l, int32_t *r, uint32_t n)
     beat = PUNCH_BEAT();                                /* per block: no divide per sample */
     step = beat / 4u ? beat / 4u : 1u;
     echo_d = beat * 3u / 4u;
+#if BOARD_SMK37
+    while (echo_d > PUNCH_CAP - 64u && echo_d > 64u)   /* (a short ring, the stems': ECHO stays on the grid, 3/8, 3/16 ..) */
+        echo_d >>= 1;
+#endif
     if (echo_d > PUNCH_CAP - 64u) echo_d = PUNCH_CAP - 64u;
     binc = 0xFFFFFFFFu / beat;                          /* a turn a beat */
     fdec = (32767u << 8) / (2u * beat);                 /* FADE OUT: to nothing in two beats */

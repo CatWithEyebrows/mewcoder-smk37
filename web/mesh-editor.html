@@ -671,7 +671,7 @@ function renderOutputs(m) {
   s1.append(tiles); m.append(s1);
   const s2 = el("div", "sec"); s2.append(el("h3", null, "STEM PUNCH"));
   if (pun >= 0) { const g = el("div", "grid"); g.append(control(pun, desc.get(pun), 0, 0)); s2.append(g); }
-  s2.append(el("p", "note", "With a stem layout and STEM PUNCH on, every pair but WET has its own ring for the rhythmic punch-ins (loops, STUTTER, REVERSE, STOP, HALF, GATE, REWIND): PUNCH stores at 22 kHz (twice the time), PUNCH HQ at the full rate. The tonal ones play on the master only. The master's ring: 1.49 s with no pair rings, 0.74 s while they run."));
+  s2.append(el("p", "note", "With a stem layout and STEM PUNCH on, every USB pair has its own ring for the rhythmic punch-ins (loops, STUTTER, REVERSE, STOP, HALF, GATE, REWIND): PUNCH stores at 22 kHz (twice the time), PUNCH HQ at the full rate. The tonal ones play on the mix (WET and the headphones). In STEREO, or with STEM PUNCH OFF, the one pair holds every punch-in, 1.49 s. MAIN OUT picks what the headphones hear."));
   m.append(s2);
   const s3 = el("div", "sec"); s3.append(el("h3", null, "USB LAYOUTS (SET ON THE UNIT: HOME MENU > USB > USB LAYOUT, USB RE-PLUGS)"));
   const C = { WET: "var(--perf)", DRY: "var(--k2)", FX: "var(--k4)", SYNTH: "var(--ms)", VOC: "var(--voc)", HARM: "var(--harm)", MS: "var(--ms)", MIX: "var(--perf)" };

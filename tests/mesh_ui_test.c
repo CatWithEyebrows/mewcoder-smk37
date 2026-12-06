@@ -1067,24 +1067,25 @@ static void outs_test(void)
     mesh_v[MID_LMS] = 0, mesh_v[MID_MAIN] = 0;
     mesh_set(MID_SPUNCH, SFX_PUNCH);
     sl_units(1, 0);
-    /* the memory: the master's 1.49 s with no pair rings; 0.74 s and the rings with them */
+    /* the memory (the owner 2026-12-07: no master pair beside the stems): STEREO / STEM PUNCH OFF the master's 1.49 s; a
+     * stem layout a ring a pair (WET too), the master 0.37 s for ECHO / FLANGE while WET is a pair, 93 ms in PER UNIT */
     stem_layout = 0, idle(4);
-    k = punch_cap == 65536u && tp.n == 0u && !tp_on;
+    k = punch_cap == 65536u && tp.n == 0u && !tp_on && !tp_stems;
     stem_layout = 1, idle(4);
-    k &= punch_cap == 32768u && tp.n == 2u && tp.s == 2u && tp.cap == (TP_POOL - 32768u - TP_HM) / 2u && !tp_on;
+    k &= punch_cap == 16384u && tp.n == 3u && tp.s == 2u && tp.cap == (TP_POOL - 16384u - TP_HM) / 3u && !tp_on && tp_stems;
     r0 = tp.cap * 2.0 / FS;
     stem_layout = 3, idle(4);
-    k &= tp.n == 3u && tp.cap == (TP_POOL - 32768u - TP_HM) / 3u;
+    k &= punch_cap == 4096u && tp.n == 3u && tp.cap == (TP_POOL - 4096u - TP_HM) / 3u;
     r1 = tp.cap * 2.0 / FS;
     mesh_set(MID_SPUNCH, SFX_HQ), idle(4);
     k &= tp.n == 3u && tp.s == 1u;
     r2 = (double)tp.cap / FS;
     mesh_set(MID_SPUNCH, 0), idle(4);
-    k &= tp.n == 0u && punch_cap == 65536u;
+    k &= tp.n == 0u && punch_cap == 65536u && !tp_stems;
     mesh_set(MID_SPUNCH, SFX_PUNCH), idle(4);
-    printf("mesh: item 11: pool %u samples (HARMONY %u): rings PUNCH 2 x %.2f s, 3 x %.2f s, HQ 3 x %.2f s\n",
+    printf("mesh: item 11: pool %u samples (HARMONY %u): rings PUNCH 3 x %.2f s (WET/DRY/..), 3 x %.2f s (PER UNIT), HQ 3 x %.2f s\n",
            (unsigned)TP_POOL, (unsigned)TP_HM, r0, r1, r2);
-    check(k, "item 11: master ring 1.49 s without pair rings (STEREO, STEM PUNCH OFF), 0.74 s with; 2 rings (WET/DRY), 3 (PER UNIT)");
+    check(k, "item 11: STEREO / STEM PUNCH OFF: master 1.49 s; stem layouts: 3 rings (WET too), master 0.37 s / 93 ms (PER UNIT)");
     /* PER UNIT: VOC the vocoded voice, HARM silent with HARM off, MS the carrier (MS LEVEL 0: not in the mix, on its pair) */
     stem_feed = 1;
     stem_layout = 3, idle(6);
@@ -1125,17 +1126,19 @@ static void outs_test(void)
         uint32_t d = 0, f;
         idle(20);                                       /* (the rings fill) */
         song.playing = 1;
+        uint32_t mc = 1;
         punch.req = PX_STUT;
         for (f = 0; f < 8u; f++) {
             frame();
+            mc &= punch.cur < 0;                        /* (the master: not the rhythmic ones in a stem layout) */
             for (i = 0; i < CTL; i++)
                 d += stem_stage[2][i] != mo_dry[0][i];
         }
         punch.req = -1;
         idle(6);
         song.playing = 0;
-        snprintf(t, sizeof t, "item 11: STUTTER held: DRY's pair replays its ring (%u of %u samples not the input)", d, 8u * CTL);
-        check(d > CTL, t);
+        snprintf(t, sizeof t, "item 11: STUTTER held: DRY's pair replays its ring (%u of %u samples not the input), the master not", d, 8u * CTL);
+        check(d > CTL && mc && tp.n == 3u && tp_ring[0], t);
     }
     /* MAIN OUT: the 3.5 mm out plays the choice */
     mz_mute_set(LN_VOC, 1), idle(6);
