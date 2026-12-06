@@ -15,11 +15,15 @@
  * for the block, the ring index wrapped there once; tp_x applies them to one ring's sample (either core: a ring is
  * its stem's alone). A span longer than a ring (a slow tempo) is cut to what it holds; STOP and REWIND fade where the
  * past runs out, as REWIND does on the master */
+#ifndef SMK_MESH_BUILD                          /* (the host tests include this without core.h) */
+#define SMK_MESH_BUILD 0
+#endif
 #define TP_MRING 4096u                  /* the master's ring with STEM FX on (punch.c punch_cap): 93 ms */
 #define TP_POOL (NTRK * SL_LEN + PUNCH_N + TP_EXTRA)
 #define TP_MAXR 7u
 enum { SFX_SLICER, SFX_PUNCH, SFX_HQ, SFX_N };
-static uint8_t stem_fx;                 /* the menu's STEM FX (project.c smkset); live */
+static uint8_t stem_fx = SMK_MESH_BUILD ? SFX_PUNCH : SFX_SLICER;   /* the menu's STEM FX (project.c smkset); live
+                                         * (Mesh: STEM PUNCH, PUNCH by default, hq-insert-build.md §6c) */
 /* HOME > PUNCH > XFADE, CURVE (project.c smkset; live): a stitch on the stems (a punch in or out between unrelated
  * audio) takes at least XFADE (FADE may make it longer); EQUAL keeps the level through it (unrelated audio summed
  * linearly dips ~3 dB half way), LINEAR is the old ramp. A stitch between the same audio (a fresh loop's punch-in:
@@ -65,7 +69,20 @@ static int32_t tp_fr2[CTL], tp_gb[CTL]; /* .. between them, Q15, and its gain, Q
  * punches catching a sound's edge); the ring keeps those samples while the effect plays (own_lo, own_n) */
 #define TP_SEAM 128u
 static uint32_t tp_seam(uint32_t len);
+#if !SMK_MESH_BUILD
 _Static_assert(TP_POOL - TP_MRING <= 65536u, "a ring's slots fit tp_wi (16 bits), one ring chosen too");
+#endif
+/* Mesh (ROADMAP item 11; hq-insert-build.md §6a, §7): the master's ring holds every punch-in (the main mix, WET, hears
+ * them all there, the rhythmic ones too: tp_on stays 0); a stem layout with STEM PUNCH on adds a ring for each pair that
+ * is not the main mix (WET / DRY / FX and WET / DRY / SYNTH: DRY and the third pair; PER UNIT: all three), the rhythmic
+ * punch-ins played on each pair as it is staged (fx.c mesh_outs, tp_xs on the pair's mono blend), the tonal ones on
+ * the master only. STEM PUNCH (stem_fx): OFF (SFX_SLICER: no rings), PUNCH (22.05 kHz, twice the time), PUNCH HQ.
+ * The pool map (2026-12-07): the master's 1.49 s and the pairs' rings do not both fit: HARMONY's memory takes 7,450 of
+ * the pool's start, and the master's 65,536 left the three rings ~740 samples (17 ms). So the master is 1.49 s while
+ * no pair has a ring (STEREO, or STEM PUNCH OFF) and 0.74 s while they do (§6a's "else 0.74 s"); the rings then share
+ * the rest: three ~11,170 (HARM on; PUNCH 0.51 s, HQ 0.25 s) or ~13,650 (off), two ~16,750 / ~20,480 */
+#define TP_MESH_M 65536u                /* the master's ring in Mesh (punch.c punch_cap): 1.49 s .. */
+#define TP_MESH_MR 32768u               /* .. 0.74 s while the pairs have rings */
 
 /* the stem punch-in page (FX held, STEM FX = PUNCH / HQ in a stem layout): the effects that play on the stems, three
  * rows of four tiles and pads, coloured by kind: the loops orange, time and tape cyan, rhythm green, space violet. A
@@ -82,9 +99,6 @@ static int tp_page_on(void) { return tp_on && stem_layout; }   /* (the UI: this 
                                                          * single out keeps its own page, the rings or not) */
 /* the page the punch shows: Mesh always this one (its own punch pages, the owner 2026-12-04: never the 27 keys; the
  * pads pick an effect as here whether the stems or the master play it) */
-#ifndef SMK_MESH_BUILD                          /* (the host tests include this without core.h) */
-#define SMK_MESH_BUILD 0
-#endif
 static int tp_page_ui(void) { return SMK_MESH_BUILD || tp_page_on(); }
 /* the stems the punch acts on (the punch's page 2, smk37-devtools punch-page2-spec.md §2): bit 0..2 T1..T3, bit 3 the
  * drums (every drum stem); a stem off plays dry, keeps no ring and runs no tp_x, its memory the others'. All on: as
@@ -104,6 +118,10 @@ static int tp_fx(int32_t fx)            /* the rhythmic ones: on the stems with 
 #define TP_HM (hm_on ? HM_MEM : 0u)       /* HARMONY's part at the pool's start (smk_harm.h; harmoniser-spec.md §7g: the
                                            * stems share what is left, about -20 %; the master's ring as it was) */
 _Static_assert(HM_MEM <= NTRK * SL_LEN, "the harmoniser's memory fits the SLICER STUT recordings' part");
+#if SMK_MESH_BUILD
+_Static_assert(TP_POOL >= TP_MESH_M + HM_MEM && TP_POOL - TP_MESH_MR <= 65536u && TP_POOL >= TP_MESH_MR + HM_MEM + 3u * 8192u,
+               "Mesh: the master's 1.49 s beside HARMONY's memory; the rings' slots in 16 bits, three of 0.37 s at least");
+#endif
 #else
 #define TP_HM 0u
 #endif
@@ -118,6 +136,20 @@ static void tp_setup(uint32_t mode, uint32_t layout, uint32_t sel)
     tp.cur = -1, tp.g = 0, tp.own_n = 0, tp.t = 0;
     tp.ws = TP_POOL;                                    /* (a whole ring ahead of 0: a span behind it never wraps
                                                          * the counter, so idx % cap stays continuous) */
+#if SMK_MESH_BUILD
+    (void)ns, (void)j, (void)sel;
+    n = mode == SFX_SLICER ? 0u : layout == 3u ? 3u : layout ? 2u : 0u;   /* (usb.c, Mesh: 1 WET / DRY / FX, 2 WET /
+                                                         * DRY / SYNTH, 3 PER UNIT; 0 STEREO) */
+    punch_cap = n ? TP_MESH_MR : TP_MESH_M;
+    punch_ring = smk_fxpool + TP_POOL - punch_cap;
+    tp_on = 0, sl_mem_lent = 1, tp_roff = 0;
+    tp.n = (uint8_t)n;
+    tp.s = mode == SFX_HQ ? 1u : 2u;
+    tp.cap = n ? (TP_POOL - punch_cap - TP_HM) / n : 0u;
+    for (i = 0; i < TP_MAXR; i++)
+        tp_half[i] = 0, tp_ring[i] = i < n ? smk_fxpool + TP_HM + i * tp.cap : 0;
+    return;
+#endif
     sel &= 15u;
     if (!layout && sel != 15u)                          /* (the single out, some stems chosen: rings for them) */
         mode = mode == SFX_HQ ? SFX_HQ : SFX_PUNCH;

@@ -53,8 +53,9 @@ typedef struct {                                       /* a build 1 / 2 project 
     uint32_t sum;
 } mesh_proj1_t;
 #define MPRJ_OLD ((uint32_t)sizeof(mesh_proj1_t))
-#define MPRJ_REV 2u                                    /* mesh_proj_t.rsv: 1 = item 14's MS LEVEL (mprj_ok converts 0);
-                                                         * 2 = item 8's slots, SWEEP FOLLOWS (before: 0s, defaults now) */
+#define MPRJ_REV 3u                                    /* mesh_proj_t.rsv: 1 = item 14's MS LEVEL (mprj_ok converts 0);
+                                                         * 2 = item 8's slots, SWEEP FOLLOWS (before: 0s, defaults now);
+                                                         * 3 = item 11's MAIN OUT (WET) */
 _Static_assert(sizeof(mesh_set_t) <= ST_PAYLOAD_MAX && sizeof(mesh_proj_t) <= ST_PAYLOAD_MAX, "Mesh: one sector each");
 
 static mesh_set_t mset __attribute__((section(".pool")));
@@ -185,9 +186,14 @@ static int mprj_ok(void)
         for (i = 0; i < MSL_N; i++)
             mprj.mv[MSL_ID(0, i)] = MESH_SL[i].d.def, mprj.mv[MSL_ID(1, i)] = MESH_SL[i].d.def;
         mprj.mv[MID_SWFOL] = 0;
-        mprj.rsv = MPRJ_REV;
-        mprj.sum = mst_sum(&mprj, sizeof mprj);
+        mprj.rsv = 2u;
     }
+    if (ok && mprj.rsv < 3u) {                         /* (before item 11: MAIN OUT nothing; WET, the mix as it was) */
+        mprj.mv[MID_MAIN] = 0;
+        mprj.rsv = MPRJ_REV;
+    }
+    if (ok && mprj.rsv == MPRJ_REV)                    /* (converted or not: the sum as it now is) */
+        mprj.sum = mst_sum(&mprj, sizeof mprj);
     return ok;
 }
 static void mprj_apply(int boot)                       /* mprj into the working project (a load: as SLOOP's, project_apply) */

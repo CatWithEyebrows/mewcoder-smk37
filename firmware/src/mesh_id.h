@@ -77,6 +77,8 @@ enum { MSA_OFF, MSA_CARR, MSA_INPUT, MSA_VOC, MSA_HARM, MSA_MAIN, MSA_N };   /* 
 enum {
     MID_SLB0 = MID_HI0,                                    /* slot B's MSL_* (0xF1 .. 0xFB) */
     MID_SWFOL = MID_SLB0 + MSL_N,                          /* SLOTS > SWEEP FOLLOWS: ALL / SLOTS / MS (§6a) */
+    MID_MAIN,                                              /* OUTPUTS > MAIN OUT: what the 3.5 mm out plays (item 11) */
+    MID_SPUNCH,                                            /* OUTPUTS > STEM PUNCH: the pairs' rings (smk_tpunch.h stem_fx) */
     MID_HI_END
 };
 _Static_assert(MID_END - MID_SLA0 == MSL_N, "mesh_id.h: slot A's IDs");
@@ -149,6 +151,8 @@ static const char *const NM_LRATE[MSL_RATE_N] = {"4 BAR", "2 BAR", "1 BAR", "1/2
                                                  "20Hz"};
 static const char *const NM_LSHAPE[] = {"TRI", "SQR", "S/H"};
 static const char *const NM_SWFOL[] = {"ALL", "SLOTS", "MS"};
+static const char *const NM_MAIN[] = {"WET", "DRY", "FX", "SYNTH"};   /* (fx.c MO_*: the 3.5 mm out) */
+static const char *const NM_SPUNCH[] = {"OFF", "PUNCH", "PUNCH HQ"};  /* (smk_tpunch.h SFX_*) */
 
 #define MD(l, f, lo, hi, df, n) {l, f, lo, hi, df, n, 0}
 #define OWN(l, f, lo, hi, df, n) {MD(l, f, lo, hi, df, n), MK_OWN, 0, 0, 0, 0}
@@ -240,6 +244,8 @@ static const mesh_id_t MESH_SL[MSL_N] = {                  /* a slot's (both slo
 };
 static const mesh_id_t MESH_XT[MID_HI_END - MID_SWFOL] = {   /* after slot B */
     OWN("SWEEP FOL", F_ENUM, 0, 2, 0, NM_SWFOL),
+    OWN("MAIN OUT", F_ENUM, 0, 3, 0, NM_MAIN),
+    {MD("STEM PUNCH", F_ENUM, 0, 2, 1, NM_SPUNCH), MK_U8, 0, 0, 0, (void *)&stem_fx},   /* (the menu's PUNCH > STEM FX) */
 };
 
 /* the ARP's (MK_ARP, 0xC0 + MA_*; the generators' A / B / C read HITS / STEPS / ROTATE under EUCLID, DENSITY (of 16)

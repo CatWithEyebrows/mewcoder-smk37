@@ -322,7 +322,11 @@ UI_SMALL static uint32_t mi_row(uint32_t i) { return i - MS_FIRST[mi_sec(i)]; } 
 #if BOARD_SMK37
 /* USB LAYOUT (usb.c UL_*): the names as the menu shows them, the layouts this build makes and the knob's step
  * through them */
+#if SMK_MESH_BUILD
+static const char *const UL_MENU_NAME[UL_N] = {"STEREO", "WET/DRY/FX", "WET/DRY/SYN", "PER UNIT"};   /* (item 11) */
+#else
 static const char *const UL_MENU_NAME[UL_N] = {"STEREO", "DRUMS+RET", "SYNTHS+RET", "ALL DRY"};
+#endif
 static int replug_pending(void);                   /* (main.c: a new layout or rate is about to be plugged) */
 /* the guide under STEM RATE and STEM FILTER (two short lines beside the value): what each choice costs */
 #if SMK_UAC_IN_PROBE
@@ -434,8 +438,7 @@ UI_SMALL static const char *mi_guide(uint32_t i, uint32_t line)
     return 0;
 }
 #if SMK_MESH_BUILD
-static int ul_offered(uint32_t l) { return l == UL_STEREO || l == UL_SYNTHS; }   /* (Mesh: no drums, so no layout of
-                                                    * drum groups: DRUMS+RET and ALL DRY never offered) */
+static int ul_offered(uint32_t l) { return l < UL_N; }   /* (Mesh, item 11: its own three, UL_MENU_NAME) */
 #else
 static int ul_offered(uint32_t l) { return l < UL_N; }
 #endif
@@ -552,7 +555,11 @@ UI_SMALL static const char *mi_value(uint32_t i, uint16_t *c)
         return lim_classic ? "CLASSIC" : "SOFT";
     case MI_LAYOUT: return UL_MENU_NAME[usb_layout % UL_N];   /* (usb.c: at the next start) */
     case MI_SFX: {                                    /* the stems' effects: the SLICER's STUT, or the punch-ins */
+#if SMK_MESH_BUILD
+        static const char *const N[SFX_N] = {"OFF", "PUNCH", "PUNCH HQ"};   /* (item 11: the pairs' rings) */
+#else
         static const char *const N[SFX_N] = {"SLICER", "PUNCH", "PUNCH HQ"};
+#endif
         *c = usb_layout_now() ? C_HI : C_DIM;          /* (STEREO: no stems, no effect) */
         return N[stem_fx % SFX_N];
     }

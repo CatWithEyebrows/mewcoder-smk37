@@ -60,7 +60,7 @@ for (const [id, frames] of Object.entries(vec.desc)) {
       d[0].min > d[0].max || d[0].def < d[0].min || d[0].def > d[0].max || (d[0].lane && g !== "ARP"))
     bad.push(id);
 }
-ok(n === 239 && !bad.length, `every ID the firmware describes (${n}) parses and lands on a page${bad.length ? ": " + bad.join(" ") : ""}`);
+ok(n === 241 && !bad.length, `every ID the firmware describes (${n}) parses and lands on a page${bad.length ? ": " + bad.join(" ") : ""}`);
 
 /* a SET's reply; the request bytes the firmware parses (tests/mesh_ui_test.c sends the same) */
 const s = E.parse(hex(vec.set_lms_64));
@@ -97,7 +97,7 @@ ok(E.rv14(E.v14(-64), 0) === -64 && E.rv14(E.v14(2000), 0) === 2000, "14-bit val
     return [i, count, whole];
   };
   const [i, count, whole] = await run();
-  ok(i.name === "mewcoder-mesh-host" && count === 239 && whole, "the editor's session reads all 239 IDs, every name list whole");
+  ok(i.name === "mewcoder-mesh-host" && count === 241 && whole, "the editor's session reads all 241 IDs, every name list whole");
   let pushed = null;
   S.onPush = r => { pushed = r; };
   S.recv([0xF0, 0x7D, 0x4D, 0x53, 6, 0x45, 0, 0, ...E.v14(35), 0x33, 0x35, 0, 0xF7]);   /* (ID 0x45, 35, "35") */

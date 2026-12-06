@@ -53,11 +53,12 @@ static const uint8_t LANE_Q[4][4] = {                   /* the lane's quick cont
     {MID_HPCUT, MID_LPEG, MID_LINE + MID_EXTLVL, MID_FXSEND},
     {MID_PFADE, MID_PXFADE, MID_MLEN, MID_UNDO}};
 /* the FX pages' K5-K8 (§11.3): the STAGE (mesh_stage.h), the reverb, the sends (VOC / MS: track 3's; the LINE's: T2's) */
-/* (item 9: SENDS 2, the dry MS voice's own; item 8: SLOTS and three pages a slot, mesh_slots.h) */
-#define MZ_FXP_N 12u
+/* (item 9: SENDS 2, the dry MS voice's own; item 8: SLOTS and three pages a slot, mesh_slots.h; item 11: OUTPUTS) */
+#define MZ_FXP_N 13u
 #define MZ_FXP_SL 5u                                   /* SLOTS; then SLOT A, A 2, A 3, SLOT B, B 2, B 3 */
+#define MZ_FXP_OUT 12u                                 /* OUTPUTS: MAIN OUT, STEM PUNCH, the pairs and their rings */
 static const char *const MZ_FXP_T[MZ_FXP_N] = {"STAGE", "STAGE 2", "REVERB", "SENDS", "SENDS 2", "SLOTS", "SLOT A",
-                                               "SLOT A 2", "SLOT A 3", "SLOT B", "SLOT B 2", "SLOT B 3"};
+                                               "SLOT A 2", "SLOT A 3", "SLOT B", "SLOT B 2", "SLOT B 3", "OUTPUTS"};
 #define MZ_SLK(k) {MSL_ID(k, MSL_PREPOST), (k) ? MID_SLOTB : MID_SLOTA, MSL_ID(k, MSL_FOLLOW), MSL_ID(k, MSL_FTIME)}, \
     {MSL_ID(k, MSL_HPCUT), MSL_ID(k, MSL_HPPEAK), MSL_ID(k, MSL_LPCUT), MSL_ID(k, MSL_LPPEAK)}, \
     {MSL_ID(k, MSL_LRATE), MSL_ID(k, MSL_LSHAPE), MSL_ID(k, MSL_LAMT), MSL_ID(k, MSL_ASSIGN)}
@@ -68,17 +69,18 @@ static const uint8_t MZ_FXK[MZ_FXP_N][4] = {
     {MID_SVOC, MID_LINE + MID_FXSEND, MID_SMS, MID_LINE + MID_REVSEND},
     {MID_FXSEND, MID_REVSEND, MID_FXRET, MID_HREV},
     {MSL_ID(0, MSL_ASSIGN), MSL_ID(1, MSL_ASSIGN), MID_SWFOL, MID_GSWEEP},
-    MZ_SLK(0), MZ_SLK(1)};
+    MZ_SLK(0), MZ_SLK(1),
+    {MID_MAIN, MID_SPUNCH, 0xFFu, 0xFFu}};
 #define MZ_SLL {"PRE/PST", "SWEEP", "FOLLOW", "F TIME"}, {"HP CUT", "HP PEAK", "LP CUT", "LP PEAK"}, \
     {"LFO RT", "LFO SHP", "LFO AMT", "ASSIGN"}
 #define MZ_SLS {"P/P", "SWEEP", "FOLW", "FTIME"}, {"HPC", "HPPK", "LPC", "LPPK"}, {"RATE", "SHAPE", "AMT", "ASGN"}
 static const char *const MZ_FXL[2][MZ_FXP_N][4] = {   /* the labels: the knobs' (7), the strip's (5) */
     {{"MODE", "TIME", "FEEDBK", "RETURN"}, {"LOW EQ", "HIGH EQ", "FB LIMIT", "RATE"}, {"SIZE", "DAMP", "RETURN", "HRM>REV"},
      {"VOC>STG", "LIN>STG", "VOC>REV", "LIN>REV"}, {"MS>STG", "MS>REV", "STG RET", "HRM>REV"},
-     {"A PLACE", "B PLACE", "SWP FOL", "SWEEP"}, MZ_SLL, MZ_SLL},
+     {"A PLACE", "B PLACE", "SWP FOL", "SWEEP"}, MZ_SLL, MZ_SLL, {"MAIN", "PUNCH", "", ""}},
     {{"MODE", "TIME", "FDBK", "RET"}, {"LOW", "HIGH", "LIMIT", "RATE"}, {"SIZE", "DAMP", "RET", "H>REV"},
      {"V>STG", "L>STG", "V>REV", "L>REV"}, {"M>STG", "M>REV", "RET", "H>REV"}, {"A ON", "B ON", "SW FL", "SWEEP"},
-     MZ_SLS, MZ_SLS}};
+     MZ_SLS, MZ_SLS, {"MAIN", "PNCH", "", ""}}};
 static void msl_cuts(uint32_t k, int32_t *hc, int32_t *lc);   /* (mesh_slots.h: the cutoffs last block, cut points) */
 /* the ARP pages' K5-K8 (§12.3): the lane's MA_* (mesh_arp.h); ARP 2's K8 is FREE's ms while RATE is FREE */
 #define MZ_ARP_N 12u
@@ -1280,6 +1282,37 @@ static void mz_slot_pic(int32_t y, uint32_t k)
     if (mesh_v[MSL_ID(k, MSL_LPPEAK)])
         cv_rect(xl - 3, yb - 2 - mesh_v[MSL_ID(k, MSL_LPPEAK)] / 32, 4, 2 + mesh_v[MSL_ID(k, MSL_LPPEAK)] / 32, C_WHITE);
 }
+/* OUTPUTS' picture (item 11): this start's USB LAYOUT, its three pairs as tiles (MAIN OUT's lit), each ring's length
+ * (the pairs' with STEM PUNCH on, the master's on WET or the 3.5 mm out); STEREO: the mix alone */
+static void mz_out_pic(int32_t y)
+{
+    static const char *const PN[4][3] = {{"MIX", "", ""}, {"WET", "DRY", "FX"}, {"WET", "DRY", "SYNTH"}, {"VOC", "HARM", "MS"}};
+    static const uint8_t PS[4][3] = {{0, 9, 9}, {0, 1, 2}, {0, 1, 3}, {9, 9, 3}};   /* (MAIN OUT's MO_*; 9: none) */
+    static const uint8_t PC[4][3] = {{0, 0, 0}, {0, 2, 1}, {0, 2, 3}, {0, 1, 3}};   /* (the tile's colour: TE_COL) */
+    uint32_t lay = (uint32_t)usb_layout_now() & 3u, sel = (uint32_t)mesh_v[MID_MAIN] & 3u, p, r = 0, np = lay ? 3u : 1u;
+    char t[24], b[12];
+    str_cpy(t, "USB  ", sizeof t);
+    str_cpy(t + 5, UL_MENU_NAME[lay], sizeof t - 5u);
+    cv_text(8, y, &FONT_S, t, TE_G3);
+    for (p = 0; p < np; p++) {
+        int32_t x = 8 + (int32_t)p * 76, w = lay ? 72 : 224;
+        uint32_t ring = PS[lay][p] != 0u || lay == 3u, on = PS[lay][p] == sel || (!lay && !sel);
+        uint32_t len = ring ? (tp.n ? tp.cap * tp.s : 0u) : punch_cap;   /* (samples at 44.1 kHz) */
+        uint16_t c = TE_COL[PC[lay][p]], cd = TE_DIM[PC[lay][p]];
+        cv_rect(x, y + 14, w, 36, on ? c : cd);
+        cv_text(x + 6, y + 16, &FONT_M, PN[lay][p], on ? C_BLACK : C_WHITE);
+        if (len) {
+            uint32_t cs = (len * 100u + FS / 2u) / FS;  /* (hundredths of a second, rounded: 65536 is 1.49) */
+            b[0] = '0', fmt_fix(b + (cs < 100u), (int32_t)cs, 2);   /* ("0.74", not ".74") */
+            str_cpy(b + str_len(b), " S", sizeof b - str_len(b));
+        } else
+            str_cpy(b, "DRY", sizeof b);              /* (no ring: STEM PUNCH OFF) */
+        cv_text(x + 6, y + 34, &FONT_S, b, on ? C_BLACK : TE_G3);
+        r += ring && tp.n;
+    }
+    cv_text(8, y + 54, &FONT_S, !lay ? "STEMS: USB > USB LAYOUT" : r ? (tp.s == 1u ? "RINGS: PUNCH HQ, 44.1 KHZ" : "RINGS: PUNCH, 22 KHZ")
+                                                                    : "PAIRS DRY: STEM PUNCH OFF", TE_G3);
+}
 /* STAGE 2's line: what RATE and the EQ do in this mode */
 static const char *sg_note2(void)
 {
@@ -1518,11 +1551,14 @@ static void mz_page_paint(const char *t)
         if (pg + 1u >= 10u)
             r[q++] = '1';
         r[q++] = (char)('0' + (pg + 1u) % 10u);
-        str_cpy(r + q, "/12  < >", sizeof r - q);
+        r[q++] = '/', r[q++] = (char)('0' + MZ_FXP_N / 10u), r[q++] = (char)('0' + MZ_FXP_N % 10u);
+        str_cpy(r + q, "  < >", sizeof r - q);
         mz_head(MZ_FXP_T[pg], r);
         mz_knobrow(56);
         if (pg == 0u)
             mz_stage_pic(124);
+        else if (pg == MZ_FXP_OUT)
+            mz_out_pic(116);
         else if (pg > MZ_FXP_SL)
             mz_slot_pic(124, (pg - MZ_FXP_SL - 1u) / 3u);
         else if (pg == MZ_FXP_SL) {

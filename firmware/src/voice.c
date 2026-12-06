@@ -1292,6 +1292,8 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
             if (!vst)
                 out[i] = 0;
         }
+    if (vms)
+        ms_dry_ok = 1u;                                 /* (fx.c mesh_outs: SYNTH, this block's carrier) */
 #endif
 #if SMK_UAC_IN_PROBE
     if (vext) {

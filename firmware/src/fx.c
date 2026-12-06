@@ -275,8 +275,31 @@ static int32_t usb_out[2u * CTL];
  * cost, one fewer while core 0 waits for core 1. (A fixed share did not fit: on the unit, all 6 on core 1 made it
  * finish last, core 0 waiting up to 48 %.) Core 1 off: core 0 does them all. The stems one block (0.73 ms) later */
 static uint8_t stem_layout;              /* this start's (main.c): 0 STEREO, none made; 2 SYNTHS+RET */
+#if SMK_MESH_BUILD
+#define STEM_SL 0xFFu                    /* (SLOOP's layouts below: none in Mesh, whose own are mesh_outs') */
+#else
+#define STEM_SL stem_layout
+#endif
 static uint8_t stem_feed;                /* this render: the host records the stems (audio.c) */
 static int32_t stem_syn[NPART][CTL], stem_drum[CTL];
+#if SMK_MESH_BUILD
+/* Mesh's outputs (ROADMAP item 11; hq-insert-build.md §7): the stem layouts WET / DRY / FX, WET / DRY / SYNTH and PER
+ * UNIT (usb.c UL_ 1 .. 3, three stereo pairs) and MAIN OUT (the 3.5 mm out). The units write their parts in stereo, at
+ * their pans, into mstem while mo_cap (the host records the stems, or MAIN OUT is not WET): VOC the vocoded voice
+ * (track 3 without the dry MS voice), HARM the harmoniser's track (1, with HARM on), LINE an input track through the
+ * LINE's filters (PATH FILTER / MIX). mesh_outs (the tail) builds the pairs from them: WET = the mix after the master's
+ * stage (the punch-ins, DUST, the DJ filter; before MASTER's level and limiter), DRY = the inputs as they came (IN 1
+ * left, IN 2 right, after TRIM), FX = the returns (the STAGE, the reverb), SYNTH = the MS section: the LINE while it
+ * processes an input, else the carrier where the vocoder reads it (silent with an external carrier and MS LEVEL down) */
+static int32_t mstem[3][2][CTL] __attribute__((section(".pool")));   /* VOC, HARM, LINE; L, R */
+static int16_t uin_drn[2][CTL] __attribute__((section(".pool")));    /* DRY: this block's inputs (usb.c uin_take) .. */
+static int16_t uin_drc[2][CTL] __attribute__((section(".pool")));    /* .. the tail's copy (taken after the last tail) */
+static int32_t mo_dry[2][CTL] __attribute__((section(".pool")));     /* .. on the track's scale */
+static uint8_t mo_cap, uin_drok, uin_drcok;   /* the units write mstem; the inputs ran (this block, the tail's) */
+static const int32_t *mout_l, *mout_r;       /* MAIN OUT this block (the tail) */
+static int ms_line_proc(uint32_t k);     /* (ms_voice.c: track k is the LINE, through its filters) */
+static int32_t mesh_main_out(void);      /* (ms_voice.c: MAIN OUT, MO_*) */
+#endif
 #if SMK_UAC_IN_PROBE
 static void uin_block(uint32_t n);                     /* (usb.c: the computer's audio for this block, mono, the engines'
                                                     * rate; voice.c smk_vocoder.h: the audio track) */
@@ -996,7 +1019,7 @@ static uint8_t smk_pair;
 #define SMK_PAIR_STATE 1                               /* (usb.c, ui_menu.c: these are here; a test of either alone
                                                         * declares its own) */
 static int32_t stem_pl[CTL] __attribute__((section(".pool"))), stem_pr[CTL] __attribute__((section(".pool")));
-#define SP_ON(src) (stem_feed && stem_layout == 2u && smk_pair == (src))
+#define SP_ON(src) (stem_feed && STEM_SL == 2u && smk_pair == (src))
 #endif
 #ifdef SMK_HARM
 /* the harmoniser's lanes in the tracks (Stage 1c, harmoniser-spec.md §10a): a track's signal after its LEVEL, mute and
@@ -1082,6 +1105,12 @@ static void hm_insert(uint32_t k, const int32_t *x, uint32_t n, mixacc_t *mx, in
 #if BOARD_SMK37
         if (SP_ON(SP_T1 + k))
             pl = stem_pl, pr = stem_pr;
+#endif
+#if SMK_MESH_BUILD
+        if (mo_cap && k == HL_VOICE && hm_on)           /* (item 11: HARM's pair, at the voices' pans) */
+            pl = mstem[1][0], pr = mstem[1][1];
+        else if (mo_cap && ms_line_proc(k))             /* (the LINE's) */
+            pl = mstem[2][0], pr = mstem[2][1];
 #endif
         uint32_t ran;
         if (k == HL_VOICE && !sg && !hm_int) {          /* (Build 1.3: T1's MIX at 0, SCALE off: none of its lane is
@@ -1335,6 +1364,12 @@ static void mix_part_run(track_t *t, uint32_t n, mixacc_t *mx, int32_t *b)
 #if BOARD_SMK37
         int32_t *st = stem_feed ? stem_syn[(uint32_t)(t - trk) % NPART] : 0;   /* (the stems: this track's) */
         int32_t *ppl = SP_ON(SP_T1 + (uint32_t)(t - trk)) ? stem_pl : 0, *ppr = stem_pr;
+#if SMK_MESH_BUILD
+        if (mo_cap && t == &trk[VOC_TRK])               /* (item 11: VOC's pair, the vocoded voice at the track's pan) */
+            ppl = mstem[0][0], ppr = mstem[0][1];
+        else if (mo_cap && ms_line_proc((uint32_t)(t - trk)))   /* (the LINE's) */
+            ppl = mstem[2][0], ppr = mstem[2][1];
+#endif
 #endif
 #ifdef SMK_HARM
         if (HM_LANE_ON((uint32_t)(t - trk))) {          /* its lane (§13e, the insert order): the chain's output (the
@@ -1371,7 +1406,7 @@ static void mix_part_run(track_t *t, uint32_t n, mixacc_t *mx, int32_t *b)
                                                          * voices in 32 bits as ((b >> 2) * lv) >> 10 was */
             int32_t xs, g = ga + (((gb - ga) * (int32_t)i) >> CTL_LOG2);
 #if SMK_MESH_BUILD
-            int32_t y = md ? MULQ12R(md[i], ml0 + mdl * (int32_t)i, 2) : 0;
+            int32_t y = md ? MULQ12R(md[i], ml0 + mdl * (int32_t)i, 2) : 0, xo;
 #endif
             if (g < 32767) {                            /* (always, at rest: mulq15(32767, 32767) is 32766) */
                 g >>= 3;                                /* (Q12: no 32-bit overflow) */
@@ -1410,6 +1445,7 @@ static void mix_part_run(track_t *t, uint32_t n, mixacc_t *mx, int32_t *b)
                 if (yr)
                     mx->sr[i] += mulq15(xs, yr);
             }
+            xo = x;                                     /* (VOC's pair: without it) */
             x += y;                                     /* (the dry MS voice: the mix, never the harmoniser) */
 #endif
 #if BOARD_SMK37
@@ -1439,8 +1475,13 @@ static void mix_part_run(track_t *t, uint32_t n, mixacc_t *mx, int32_t *b)
                                                          * #4: x >> 4 floored the part to 16 LSB) */
             mx->r[i] += (x * (gr >> 4) + 128) >> 8;
 #if BOARD_SMK37
+#if SMK_MESH_BUILD
+            if (ppl)
+                ppl[i] = (xo * (gl >> 4) + 128) >> 8, ppr[i] = (xo * (gr >> 4) + 128) >> 8;   /* (item 11: VOC, the LINE) */
+#else
             if (ppl)
                 ppl[i] = (x * (gl >> 4) + 128) >> 8, ppr[i] = (x * (gr >> 4) + 128) >> 8;   /* (STEREO PAIR: this track) */
+#endif
 #endif
         }
         TIM_LAP(TS_M1 + (uint32_t)(t - trk) % NPART, tc);
@@ -1633,7 +1674,7 @@ static int mix_drums_groups(uint32_t n, mixacc_t *mx, int flt, const tsvf_t *fc)
     for (g = 0; g < DG_N; g++)
         for (i = 0; i < n; i++)
             G[g][i] = 0;
-    drum_grp = tp_on && stem_layout == 2u && !(t->p[P_ITYPE] | t->ins_run) && !flt && t->p[P_SLCR] == SL_OFF && !s->gc
+    drum_grp = tp_on && STEM_SL == 2u && !(t->p[P_ITYPE] | t->ins_run) && !flt && t->p[P_SLCR] == SL_OFF && !s->gc
                ? 0 : G;                                 /* (§13l-2: SYNTHS+RET
                                                          * folds the groups into one stem; with no INSERT, FILTER or gate
                                                          * (each per group) the kit as one group from the start: the same
@@ -1670,7 +1711,7 @@ static int mix_drums_groups(uint32_t n, mixacc_t *mx, int flt, const tsvf_t *fc)
             if (dg_idle[g] < 64u)
                 tflt_run(&tflt[TRK_DRUM], fc, G[g], n, g);
     if (tp_on) {                                        /* STEM FX: the punch-ins on each drum stem (rings 3 ..) */
-        uint32_t ng = stem_layout == 1u ? 4u : stem_layout == 3u ? 3u : 1u;   /* DRUMS+RET, ALL DRY, SYNTHS+RET */
+        uint32_t ng = STEM_SL == 1u ? 4u : STEM_SL == 3u ? 3u : 1u;   /* DRUMS+RET, ALL DRY, SYNTHS+RET */
         if (ng < 4u)                                    /* (ALL DRY: HATS + PERC one stem; SYNTHS+RET: the kit) */
             for (i = 0; i < n; i++) {
                 if (ng == 1u)
@@ -1713,7 +1754,7 @@ static void mix_drums(uint32_t n, mixacc_t *mx)
     flt = n <= CTL && TFLT_BLOCK(f, TDRUM->p[P_TFLT], &fc);   /* the drum track's FILTER */
 #if BOARD_SMK37
     dg_ran = 0;
-    if (n <= CTL && (tp_on || (stem_feed && (stem_layout == 1u || stem_layout == 3u))) && mix_drums_groups(n, mx, flt, &fc)) {
+    if (n <= CTL && (tp_on || (stem_feed && (STEM_SL == 1u || STEM_SL == 3u))) && mix_drums_groups(n, mx, flt, &fc)) {
         dg_ran = 1;                                     /* (DRUMS+RET, ALL DRY: the kit in its groups) */
         click_render(mx->l, mx->r, n);
         return;
@@ -1830,10 +1871,10 @@ static void mix_units(uint32_t mask, uint32_t n, mixacc_t *mx, int32_t *scratch)
                 int32_t(*wb)[VOC_MAXN] = hm_wb[mx != &acc[0]];
                 int32_t *in = wb[0], *wl = wb[1], *wr = wb[2], sg = hm_wet(HL_DRUM), kd = hm_kd(HL_DRUM);   /* (§13o) */
                 int32_t dt = song.g[G_DRLVL] * 32768 / 100, d0, dd;
-                uint32_t v, sep = dg_ran && (stem_layout == 1u || stem_layout == 3u);   /* (§13l-1: the voices apart
+                uint32_t v, sep = dg_ran && (STEM_SL == 1u || STEM_SL == 3u);   /* (§13l-1: the voices apart
                                                          * only for DRUMS+RET / ALL DRY's drum channels, the kit in its
                                                          * groups; wl / wr the same either way, hm_lane) */
-                const uint32_t nch = sep ? (stem_layout == 1u ? 4u : 3u) : tp_on ? 1u : 0u;   /* (§13v-7: the drum
+                const uint32_t nch = sep ? (STEM_SL == 1u ? 4u : 3u) : tp_on ? 1u : 0u;   /* (§13v-7: the drum
                                                          * channels built here, after the lane: each its group (at the
                                                          * dry's share, after DRUMS) and its voice, punched on its ring
                                                          * when STEM FX plays; SYNTHS+RET: the kit and harmony as one) */
@@ -2280,6 +2321,69 @@ static void texture_mix(int32_t *l, int32_t *r, uint32_t n)
         texture_reset(src);                             /* faded out: the new source from rest */
 }
 
+#if SMK_MESH_BUILD
+/* item 11 (hq-insert-build.md §7): the tail's pairs, in the flash (mix_tail calls it TAIL_FAR). Each layout's three
+ * pairs from the signals (MO_*); a pair that is not the main mix through its own ring (smk_tpunch.h, Mesh: the
+ * rhythmic punch-ins on the pair's mono blend, each side its dry share plus the effect: tp_xs), every block while there
+ * are rings, so they hold the past when a punch-in comes; staged for the resampler while the host records. MAIN OUT:
+ * WET the mix as it was; DRY, FX, SYNTH the pair (punched when the layout has it, else as it is) */
+enum { MO_WET, MO_DRY, MO_FX, MO_SYN, MO_VOC, MO_HARM };
+static const uint8_t MO_LAY[4][3] = {{MO_WET, MO_DRY, MO_FX}, {MO_WET, MO_DRY, MO_FX}, {MO_WET, MO_DRY, MO_SYN},
+                                     {MO_VOC, MO_HARM, MO_SYN}};   /* (usb.c UL_: 0 STEREO stages none) */
+static const int32_t MO_ZERO[CTL];
+static const int32_t *mo_sig(uint32_t s, uint32_t c, const int32_t *ml, const int32_t *mr, int line)
+{
+    switch (s) {
+    case MO_WET: return c ? mr : ml;
+    case MO_DRY: return mo_dry[c & 1u];
+    case MO_FX: return c ? wet_r : wet_l;
+    case MO_SYN: return line ? mstem[2][c & 1u] : ms_dry_ok ? ms_dry : MO_ZERO;   /* (the carrier: mono, both sides) */
+    case MO_VOC: return mstem[0][c & 1u];
+    default: return mstem[1][c & 1u];
+    }
+}
+static void __attribute__((noinline)) mesh_outs(const int32_t *ml, const int32_t *mr, uint32_t n)
+{
+    uint32_t lay = stem_layout & 3u, sel = (uint32_t)mesh_main_out() & 3u, p, i, r = 0;
+    int line = ms_line_proc(0) || ms_line_proc(1);
+    int st = stem_feed && lay, rings = tp.n != 0;
+    mout_l = ml, mout_r = mr;
+    if (n > CTL)
+        n = CTL;
+    for (i = 0; i < n; i++)                             /* DRY: the inputs as they came, on the track's scale */
+        mo_dry[0][i] = uin_drcok ? VOC_VS(uin_drc[0][i]) : 0, mo_dry[1][i] = uin_drcok ? VOC_VS(uin_drc[1][i]) : 0;
+    if (lay && (st || rings)) {
+        for (p = 0; p < 3u; p++) {
+            uint32_t s = MO_LAY[lay][p];
+            const int32_t *a = mo_sig(s, 0, ml, mr, line), *b = mo_sig(s, 1, ml, mr, line);
+            int32_t *dl = stem_stage[2u * p], *dr = stem_stage[2u * p + 1u];
+            for (i = 0; i < n; i++)
+                dl[i] = a[i], dr[i] = b[i];
+            if (s != MO_WET) {                          /* (WET: the master's punch-ins, already in it) */
+                if (r < tp.n && tp_ring[r])
+                    for (i = 0; i < n; i++) {
+                        int32_t dq, e = tp_xs(r, i, (dl[i] >> 1) + (dr[i] >> 1), &dq);
+                        if (dq != 32768)
+                            dl[i] = (int32_t)(((int64_t)dl[i] * dq) >> 15) + e,
+                            dr[i] = (int32_t)(((int64_t)dr[i] * dq) >> 15) + e;
+                    }
+                r++;
+            }
+            if (s == sel && sel != MO_WET)
+                mout_l = dl, mout_r = dr;                   /* (MAIN OUT: the pair as staged, punched) */
+        }
+        if (st) {
+            stem_sm0 = stem_sm1 = STLV_Q12[stem_lv % STLV_N];   /* (STEM LEVEL's, as the other builds') */
+            stem_sn = n;
+            stem_staged = 1;
+        }
+    }
+    if (sel != MO_WET && mout_l == ml)                    /* (MAIN OUT on a signal no pair carries: as it is) */
+        mout_l = mo_sig(sel, 0, ml, mr, line), mout_r = mo_sig(sel, 1, ml, mr, line);
+    ms_dry_ok = 0;
+}
+#endif
+
 #if MIX_PIPE
 /* SMK-37, the vocoder build (smk37-devtools vocoder-ui-spec.md §7c): a block's tail (the buses, dust, the punch-ins,
  * the DJ filter, the master, the limiter, the stems staged: mix_tail) on core 1 while core 0 starts the next block (its
@@ -2370,7 +2474,7 @@ static void mix_block(int32_t *out, uint32_t n)
         hm_block();                                     /* the lanes' shared values, before either core's units */
 #if BOARD_SMK37
         {   /* §13v-6: the lanes mono while the stems stream (LANE MONO), but a track on the STEREO PAIR */
-            uint32_t pb = stem_layout == 2u ? (smk_pair == SP_DRUMS ? 1u << HL_DRUM
+            uint32_t pb = STEM_SL == 2u ? (smk_pair == SP_DRUMS ? 1u << HL_DRUM
                                                : smk_pair >= SP_T1 && smk_pair < SP_N ? 1u << (smk_pair - SP_T1) : 0u) : 0u;
             hm_lmask = (uint8_t)(hm_lmono && stem_feed ? 15u & ~pb : 0u);
         }
@@ -2378,7 +2482,7 @@ static void mix_block(int32_t *out, uint32_t n)
     }
 #endif
 #if BOARD_SMK37 && !MIX_PIPE
-    if (stem_feed && stem_layout == 2u && smk_pair)     /* STEREO PAIR: its source writes it this block (silent: 0) */
+    if (stem_feed && STEM_SL == 2u && smk_pair)     /* STEREO PAIR: its source writes it this block (silent: 0) */
         memset(stem_pl, 0, sizeof stem_pl), memset(stem_pr, 0, sizeof stem_pr);
 #endif
     TIM_MARK(TS_PIN);
@@ -2414,7 +2518,20 @@ static void mix_block(int32_t *out, uint32_t n)
         memset(stem_syn, 0, sizeof stem_syn);
         memset(stem_drum, 0, sizeof stem_drum);
     }
-    if (stem_feed && stem_layout == 2u && smk_pair)     /* STEREO PAIR: its source writes it this block (silent: 0).
+#if SMK_MESH_BUILD
+    /* item 11: the units' pairs (a silent unit writes nothing: 0), this block's inputs for the tail's DRY, the pairs'
+     * punch-in timeline (here, after the last tail: it read the last one's) */
+    mo_cap = (uint8_t)(stem_feed || mesh_main_out() != 0 || tp.n);
+    if (mo_cap)
+        memset(mstem, 0, sizeof mstem);
+    uin_drcok = uin_drok;
+    if (uin_drok)
+        memcpy(uin_drc, uin_drn, sizeof uin_drc);
+    uin_drok = 0;
+    if (tp.n && n <= CTL)
+        tp_block(n, punch.req);
+#endif
+    if (stem_feed && STEM_SL == 2u && smk_pair)     /* STEREO PAIR: its source writes it this block (silent: 0).
                                                          * After the tail, never before: the tail copies the last
                                                          * block's pair into 5-6, and a clear under that copy (a
                                                          * byte at a time, the top byte last) left 0xFF000000 in a
@@ -2583,7 +2700,9 @@ static RAMHOT void mix_tail(int32_t *out, uint32_t n)
     m1 = (int32_t)song.master_q12;
     m0 = master_cur < 0 ? m1 : master_cur;
     master_cur = m1;
-#if BOARD_SMK37
+#if SMK_MESH_BUILD
+    TAIL_FAR(mesh_outs)(mix_l, mix_r, n);               /* (item 11: Mesh's pairs, staged; MAIN OUT) */
+#elif BOARD_SMK37
     if (stem_feed && n <= CTL) {                        /* the stems' block set aside, with its level (the next block
                                                          * resamples it, both cores done with the last) */
         static const int32_t ZERO[CTL];
@@ -2596,12 +2715,12 @@ static RAMHOT void mix_tail(int32_t *out, uint32_t n)
         const int32_t *src[6] = {stem_syn[0], stem_syn[1], stem_syn[2], stem_drum, wet_l, wet_r};   /* SYNTHS+RET */
 #endif
         uint32_t c, i;
-        if (stem_layout == 2u && dg_ran)                /* SYNTHS+RET with STEM FX: the kit, punched, in the groups' */
+        if (STEM_SL == 2u && dg_ran)                /* SYNTHS+RET with STEM FX: the kit, punched, in the groups' */
             src[3] = drum_buf[0];
-        if (stem_layout == 1u) {                        /* DRUMS+RET: the groups (STUT: the kit on KICK's) */
+        if (STEM_SL == 1u) {                        /* DRUMS+RET: the groups (STUT: the kit on KICK's) */
             src[0] = dg_ran ? drum_buf[0] : stem_drum, src[1] = dg_ran ? drum_buf[1] : ZERO;
             src[2] = dg_ran ? drum_buf[2] : ZERO, src[3] = dg_ran ? drum_buf[3] : ZERO;
-        } else if (stem_layout == 3u) {                 /* ALL DRY: the synths, KICK, SNARE, HATS + PERC */
+        } else if (STEM_SL == 3u) {                 /* ALL DRY: the synths, KICK, SNARE, HATS + PERC */
             src[3] = dg_ran ? drum_buf[0] : stem_drum, src[4] = dg_ran ? drum_buf[1] : ZERO;
             src[5] = ZERO;
         }
@@ -2612,19 +2731,19 @@ static RAMHOT void mix_tail(int32_t *out, uint32_t n)
 #else
             memcpy(stem_stage[c], src[c], n * sizeof(int32_t));
 #endif
-        if (stem_layout == 3u && dg_ran)
+        if (STEM_SL == 3u && dg_ran)
             for (i = 0; i < n; i++)
                 stem_stage[5][i] = drum_buf[2][i] + drum_buf[3][i];
 #ifdef SMK_HARM
         if (hm_dran) {                                  /* the drums' lane (harmoniser-spec.md §10c-2) */
-            if (stem_layout == 2u) {                    /* SYNTHS+RET: the drums after their lane */
+            if (STEM_SL == 2u) {                    /* SYNTHS+RET: the drums after their lane */
                 for (i = 0; i < n; i++)
                     stem_stage[3][i] = hm_dm[i];
             }                                           /* (DRUMS+RET, ALL DRY: each drum channel, its group and its
                                                          * voice, built and punched in the drum unit: §13v-7) */
         }
 #endif
-        if (stem_layout == 2u && smk_pair && smk_pair < SP_N) {   /* STEREO PAIR: the source in stereo on 5-6, the
+        if (STEM_SL == 2u && smk_pair && smk_pair < SP_N) {   /* STEREO PAIR: the source in stereo on 5-6, the
                                                          * effects return mono in the channel it left */
             uint32_t slot = smk_pair == SP_DRUMS ? 3u : (uint32_t)smk_pair - SP_T1;
             for (i = 0; i < n; i++) {
@@ -2635,8 +2754,8 @@ static RAMHOT void mix_tail(int32_t *out, uint32_t n)
         if (tp_on && punch.cur == PX_FREEZE && punch.g) {   /* STEM FX: FREEZE on the stems: the dry ones fade under
                                                          * the held reverb (RET) as the master's dry mix does (PX_FRZ_CAP
                                                          * samples, by the punch-in's share); ALL DRY: all six */
-            uint32_t c1 = stem_layout == 3u ? 6u : 4u, t0 = punch.t >= n ? punch.t - n : 0u, dry = (1u << c1) - 1u;
-            if (stem_layout == 2u && smk_pair && smk_pair < SP_N)   /* (the STEREO PAIR: the RET moved into the pair
+            uint32_t c1 = STEM_SL == 3u ? 6u : 4u, t0 = punch.t >= n ? punch.t - n : 0u, dry = (1u << c1) - 1u;
+            if (STEM_SL == 2u && smk_pair && smk_pair < SP_N)   /* (the STEREO PAIR: the RET moved into the pair
                                                          * source's slot, the source on 5-6: those fade, the RET holds;
                                                          * harmoniser-spec.md §13u-4a) */
                 dry = (15u & ~(1u << (smk_pair == SP_DRUMS ? 3u : (uint32_t)smk_pair - SP_T1))) | 48u;
@@ -2661,8 +2780,13 @@ static RAMHOT void mix_tail(int32_t *out, uint32_t n)
         static uint8_t usb_was;
         for (i = 0; i < n; i++) {
             int32_t m = m0 + (((m1 - m0) * (int32_t)i) >> CTL_LOG2);
+#if SMK_MESH_BUILD
+            ol[i] = MULQ12R(mout_l[i], m, 2);            /* (item 11: MAIN OUT's choice, WET the mix) */
+            orr[i] = MULQ12R(mout_r[i], m, 2);
+#else
             ol[i] = MULQ12R(mix_l[i], m, 2);           /* (#4: rounded; (x >> 2) * m >> 10 floored to 4 LSB) */
             orr[i] = MULQ12R(mix_r[i], m, 2);
+#endif
             master_pre(&ol[i], &orr[i]);
             if ((i & 1u)) {                             /* the visualiser: every other sample, as audio.c reads it */
                 vis_tap[2u * i] = (int16_t)knee(mix_l[i]);

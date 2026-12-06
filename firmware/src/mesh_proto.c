@@ -22,9 +22,9 @@ enum { MP_INFO = 1, MP_DESC, MP_GET, MP_SET, MP_WATCH, MP_CHANGED, MP_PING,
 /* the editor's groups (its pages, §9.3): every ID belongs to one; web/test_mesh_editor.mjs checks that the editor
  * has a page for each name here (the CI coverage check, §9.1) */
 enum { MPG_CARRIER, MPG_LINE, MPG_HOME, MPG_LEVELS, MPG_VOC, MPG_HARM, MPG_INPUT, MPG_SENDS, MPG_FX, MPG_STAGE,
-       MPG_PERFORM, MPG_CHORD, MPG_SLOTS, MPG_ARP, MPG_N };
+       MPG_PERFORM, MPG_CHORD, MPG_SLOTS, MPG_ARP, MPG_OUT, MPG_N };
 static const char *const MP_GROUP_NAME[MPG_N] = {"CARRIER", "LINE", "HOME", "LEVELS", "VOC", "HARM", "INPUT", "SENDS",
-                                                 "FX", "STAGE", "PERFORM", "CHORD", "SLOTS", "ARP"};
+                                                 "FX", "STAGE", "PERFORM", "CHORD", "SLOTS", "ARP", "OUTPUTS"};
 static const uint8_t MP_GROUP_GL[MID_GL_END - MID_GSWEEP] = {
     MPG_HOME,                                             /* GSWEEP */
     MPG_LEVELS, MPG_LEVELS, MPG_LEVELS, MPG_LEVELS,       /* LVOC LHARM LMS LLINE */
@@ -55,6 +55,8 @@ static uint32_t mp_group(uint32_t id)
         return MPG_ARP;
     if (id >= MID_SLA0 && id < MID_END)                   /* the filter slots (item 8): A, B, SWEEP FOLLOWS */
         return MPG_SLOTS;
+    if (id == MID_MAIN || id == MID_SPUNCH)               /* (item 11: the outputs, the pairs' punches) */
+        return MPG_OUT;
     if (id >= MID_HI0)
         return MPG_SLOTS;
     return MP_GROUP_GL[(id - MID_GSWEEP) % (MID_GL_END - MID_GSWEEP)];
@@ -66,6 +68,8 @@ static uint32_t mp_page(uint32_t id)                      /* MS: its section (VO
     if (id >= MID_ARP && id < MID_ARP + MA_N)
         return (id - MID_ARP) / 4u;
     if (id >= MID_SLA0 && id < MID_END)                   /* SLOTS: 0 slot A, 1 slot B, 2 the rest (SWEEP FOLLOWS) */
+        return 0;
+    if (id == MID_MAIN || id == MID_SPUNCH)               /* (OUTPUTS: one page) */
         return 0;
     if (id >= MID_SLB0 && id < MID_SLB0 + MSL_N)
         return 1;

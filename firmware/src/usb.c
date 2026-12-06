@@ -625,11 +625,19 @@ static void uac6_desc(const uint8_t **d, uint16_t *l, int cfg)
     *l = (uint16_t)k;
 }
 /* the channel names of each layout (the probe: DRUMS+RET's), as USB string descriptors made when asked */
+#if SMK_MESH_BUILD
+static const char *const U6_NAMES[UL_N][U6_CH] = {     /* Mesh (item 11, fx.c mesh_outs): three stereo pairs */
+    {"", "", "", "", "", ""},
+    {"WET L", "WET R", "DRY L", "DRY R", "FX L", "FX R"},
+    {"WET L", "WET R", "DRY L", "DRY R", "SYNTH L", "SYNTH R"},
+    {"VOC L", "VOC R", "HARM L", "HARM R", "MS L", "MS R"}};
+#else
 static const char *const U6_NAMES[UL_N][U6_CH] = {
     {"", "", "", "", "", ""},
     {"KICK", "SNARE", "HATS", "PERC", "RET L", "RET R"},
     {"SYN 1", "SYN 2", "SYN 3", "DRUMS", "RET L", "RET R"},
     {"SYN 1", "SYN 2", "SYN 3", "KICK", "SNARE", "HATS+PERC"}};
+#endif
 #ifndef SMK_PAIR_STATE                                  /* (fx.c's STEREO PAIR; a host test of this file alone) */
 #define SP_RET 0u
 #define SP_DRUMS 1u
@@ -646,7 +654,7 @@ static int uac6_str(uint32_t i, const uint8_t **d, uint16_t *l)
     if (i < 4u || i >= 4u + U6_CH)
         return 0;
     s = U6_NAMES[SMK_UAC_PROBE ? UL_DRUMS : usb_layout_mode % UL_N][i - 4u];
-    if (!SMK_UAC_PROBE && usb_layout_mode % UL_N == UL_SYNTHS && smk_pair && smk_pair < SP_N) {   /* STEREO PAIR (fx.c) */
+    if (!SMK_UAC_PROBE && !SMK_MESH_BUILD && usb_layout_mode % UL_N == UL_SYNTHS && smk_pair && smk_pair < SP_N) {   /* STEREO PAIR (fx.c) */
         static const char *const PL[SP_N][2] = {{"RET L", "RET R"}, {"DRUMS L", "DRUMS R"}, {"SYN 1 L", "SYN 1 R"},
                                                 {"SYN 2 L", "SYN 2 R"}, {"SYN 3 L", "SYN 3 R"}};
         uint32_t slot = smk_pair == SP_DRUMS ? 3u : (uint32_t)smk_pair - SP_T1, ch = i - 4u;
@@ -2226,6 +2234,10 @@ static void uin_take(int32_t *out, int16_t *mono, uint32_t n)
                     vl = (vl * uin.mon_g) >> 15, vr = (vr * uin.mon_g) >> 15;
                 }
                 uin.mon_ll = vl, uin.mon_lr = vr;
+#if SMK_MESH_BUILD
+                if (i < CTL)
+                    uin_drn[0][i] = (int16_t)vl, uin_drn[1][i] = (int16_t)vr;   /* (item 11: DRY, after TRIM) */
+#endif
                 ml = (uint32_t)(vl < 0 ? -vl : vl), mr = (uint32_t)(vr < 0 ? -vr : vr);
                 pl = ml > pl ? ml : pl, pr = mr > pr ? mr : pr;   /* (the meters) */
 #if SMK_MESH_BUILD
@@ -2296,6 +2308,10 @@ static void uin_block(uint32_t n)                       /* fx.c mix_block: the i
     uin_rt_l = (uint8_t)VOC_UDST(VOC_ROUTE(voc_inl)), uin_rt_r = (uint8_t)VOC_UDST(VOC_ROUTE(voc_inr));
 #endif
     uin_tg_l = VOC_TRIM_Q12[voc_trim[0] % VOC_TRIM_N], uin_tg_r = VOC_TRIM_Q12[voc_trim[1] % VOC_TRIM_N];
+#if SMK_MESH_BUILD
+    memset(uin_drn, 0, sizeof uin_drn);                 /* (item 11: DRY, silent where no input came) */
+    uin_drok = 1u;
+#endif
     uin_take(0, uin_dst[0], n);
 #if SMK_MESH_BUILD
     if (!uin_ran)                                       /* (no input played: nothing to fade, the gains at their aims) */

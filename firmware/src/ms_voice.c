@@ -93,6 +93,12 @@ static void ms_pins(void)
                                                          * slots' places; bit 0, OFF, never a place) */
 }
 static int32_t ms_send(uint32_t rev) { return mesh_v[rev ? MID_REVSEND : MID_FXSEND]; }   /* (the CARRIER's own) */
+static int32_t mesh_main_out(void) { return mesh_v[MID_MAIN]; }   /* (fx.c item 11: MAIN OUT, MO_*) */
+static int ms_line_proc(uint32_t k)                 /* (fx.c item 11: track k is the LINE through its filters, ms_line) */
+{
+    uint32_t path = (uint32_t)ms_p(MID_LINE, MID_PATH) & 3u;
+    return k < 2u && ms_ok && (path == 1u || path == 2u) && VOC_TRK_IN(k);
+}
 static int32_t ms_drylv(void) { return mesh_v[MID_LMS]; }   /* bank A's MS: the dry MS voice (fx.c, track 3's mix) */
 static void ms_block(void)
 {

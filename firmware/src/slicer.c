@@ -52,6 +52,11 @@ static const uint8_t SL_DEN[6] = {2, 4, 8, 3, 6, 12};   /* P_SLRATE (N_SLDIV): a
 #if BOARD_SMK37 && SMK_UAC_IN_PROBE && !SMK_HARM_BUILD
 #define TP_EXTRA 12288u                 /* Mewcoder: the stems' rings longer (smk37-devtools punch-page2-spec.md §2: the
                                          * pool's spare after the merge; Mewcoder + Harmoniser has none to give) */
+#elif BOARD_SMK37 && SMK_MESH_BUILD
+#define TP_EXTRA 24576u                 /* Mesh (ROADMAP item 11, hq-insert-build.md §6a / §6c): 48 KB more, so the master's
+                                         * ring is 1.49 s (65536) in every layout and the pairs' rings share the rest. From
+                                         * a5a117d's pool map (281,456 of 352,256 used): ~20 KB stays free, the motion's
+                                         * 16 KB (§6c: set aside before the rings) and a margin */
 #else
 #define TP_EXTRA 0u
 #endif

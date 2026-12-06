@@ -1040,6 +1040,129 @@ static void sl_units(int v, int h)
     idle(10);
     trk_note_on(&trk[VOC_TRK], 57u, 100u);              /* (a mode change lets track 3's voices go) */
 }
+/* item 11: the stem pairs' rms over n frames (each frame's last block, as staged for the resampler) */
+static void pr_rms(uint32_t frames, double *e)
+{
+    uint32_t f, c, i;
+    for (c = 0; c < 6u; c++)
+        e[c] = 0;
+    for (f = 0; f < frames; f++) {
+        frame();
+        for (c = 0; c < 6u; c++)
+            for (i = 0; i < CTL; i++)
+                e[c] += (double)stem_stage[c][i] * stem_stage[c][i];
+    }
+    for (c = 0; c < 6u; c++)
+        e[c] = sqrt(e[c] / (frames * CTL));
+}
+static void outs_test(void)
+{
+    char t[260], nm[24];
+    double e[6], r0, r1, r2;
+    uint32_t k, i, lays[3] = {0, 1, 3};
+    uint8_t sf0 = stem_feed;
+    host_feed = 1;
+    trk[VOC_TRK].p[P_LEVEL] = 100, trk[0].p[P_LEVEL] = 100;
+    mz_mute_set(LN_VOC, 0), mz_mute_set(LN_HARM, 0), mz_mute_set(LN_MS, 0);
+    mesh_v[MID_LMS] = 0, mesh_v[MID_MAIN] = 0;
+    mesh_set(MID_SPUNCH, SFX_PUNCH);
+    sl_units(1, 0);
+    /* the memory: the master's 1.49 s with no pair rings; 0.74 s and the rings with them */
+    stem_layout = 0, idle(4);
+    k = punch_cap == 65536u && tp.n == 0u && !tp_on;
+    stem_layout = 1, idle(4);
+    k &= punch_cap == 32768u && tp.n == 2u && tp.s == 2u && tp.cap == (TP_POOL - 32768u - TP_HM) / 2u && !tp_on;
+    r0 = tp.cap * 2.0 / FS;
+    stem_layout = 3, idle(4);
+    k &= tp.n == 3u && tp.cap == (TP_POOL - 32768u - TP_HM) / 3u;
+    r1 = tp.cap * 2.0 / FS;
+    mesh_set(MID_SPUNCH, SFX_HQ), idle(4);
+    k &= tp.n == 3u && tp.s == 1u;
+    r2 = (double)tp.cap / FS;
+    mesh_set(MID_SPUNCH, 0), idle(4);
+    k &= tp.n == 0u && punch_cap == 65536u;
+    mesh_set(MID_SPUNCH, SFX_PUNCH), idle(4);
+    printf("mesh: item 11: pool %u samples (HARMONY %u): rings PUNCH 2 x %.2f s, 3 x %.2f s, HQ 3 x %.2f s\n",
+           (unsigned)TP_POOL, (unsigned)TP_HM, r0, r1, r2);
+    check(k, "item 11: master ring 1.49 s without pair rings (STEREO, STEM PUNCH OFF), 0.74 s with; 2 rings (WET/DRY), 3 (PER UNIT)");
+    /* PER UNIT: VOC the vocoded voice, HARM silent with HARM off, MS the carrier (MS LEVEL 0: not in the mix, on its pair) */
+    stem_feed = 1;
+    stem_layout = 3, idle(6);
+    pr_rms(10, e);
+    snprintf(t, sizeof t, "item 11: PER UNIT: VOC %.0f / %.0f, HARM %.0f / %.0f, MS (the carrier, MS LEVEL 0) %.0f / %.0f",
+             e[0], e[1], e[2], e[3], e[4], e[5]);
+    check(e[0] > 300.0 && e[1] > 300.0 && e[2] == 0.0 && e[3] == 0.0 && e[4] > 300.0 && fabs(e[4] - e[5]) < 1.0, t);
+    sl_units(1, 1);
+    hm_src = HM_SP, hm_note_on(55, HM_SP), hm_note_on(59, HM_SP), hm_note_on(62, HM_SP), hm_src = 0;
+    idle(6);
+    pr_rms(10, e);
+    snprintf(t, sizeof t, "item 11: PER UNIT, HARM on with three voices held: HARM's pair %.0f / %.0f", e[2], e[3]);
+    check(e[2] > 300.0 && e[3] > 300.0, t);
+    hm_src = HM_SP, hm_note_off(55, HM_SP), hm_note_off(59, HM_SP), hm_note_off(62, HM_SP), hm_src = 0;
+    sl_units(1, 0);
+    /* VOC's pair without the dry MS voice: VOC muted, MS LEVEL up: the mix has the MS voice, VOC's pair nothing */
+    mz_mute_set(LN_VOC, 1), mesh_v[MID_LMS] = 100, idle(6);
+    host_e_clear(), pr_rms(10, e), r0 = host_rms();
+    mz_mute_set(LN_VOC, 0), mesh_v[MID_LMS] = 0;
+    snprintf(t, sizeof t, "item 11: PER UNIT: VOC muted, MS LEVEL 100: VOC's pair %.0f (not the dry MS voice), the mix %.0f",
+             e[0], r0);
+    check(e[0] == 0.0 && e[1] == 0.0 && r0 > 300.0, t);
+    /* WET / DRY / FX: DRY the inputs as they came, FX the returns */
+    stem_layout = 1, idle(6);
+    pr_rms(10, e);
+    k = 1;
+    for (i = 0; i < CTL; i++)
+        k &= stem_stage[4][i] == wet_l[i] && stem_stage[5][i] == wet_r[i];
+    snprintf(t, sizeof t, "item 11: WET/DRY/FX: WET %.0f, DRY %.0f / %.0f (the input), FX = the returns", e[0], e[2], e[3]);
+    check(e[0] > 300.0 && e[2] > 300.0 && fabs(e[2] - e[3]) < 1.0 && k, t);
+    host_feed = 0, idle(8);
+    pr_rms(6, e);
+    host_feed = 1;
+    snprintf(t, sizeof t, "item 11: no input: DRY silent (%.0f / %.0f)", e[2], e[3]);
+    check(e[2] == 0.0 && e[3] == 0.0, t);
+    /* a rhythmic punch-in on the pairs (their rings) */
+    {
+        uint32_t d = 0, f;
+        idle(20);                                       /* (the rings fill) */
+        song.playing = 1;
+        punch.req = PX_STUT;
+        for (f = 0; f < 8u; f++) {
+            frame();
+            for (i = 0; i < CTL; i++)
+                d += stem_stage[2][i] != mo_dry[0][i];
+        }
+        punch.req = -1;
+        idle(6);
+        song.playing = 0;
+        snprintf(t, sizeof t, "item 11: STUTTER held: DRY's pair replays its ring (%u of %u samples not the input)", d, 8u * CTL);
+        check(d > CTL, t);
+    }
+    /* MAIN OUT: the 3.5 mm out plays the choice */
+    mz_mute_set(LN_VOC, 1), idle(6);
+    host_e_clear(), idle(10), r0 = host_rms();
+    mesh_set(MID_MAIN, 1), idle(6);
+    host_e_clear(), idle(10), r1 = host_rms();
+    mesh_set(MID_MAIN, 3), idle(6);
+    host_e_clear(), idle(10), r2 = host_rms();
+    mesh_set(MID_MAIN, 0), mz_mute_set(LN_VOC, 0);
+    snprintf(t, sizeof t, "item 11: MAIN OUT, VOC muted: WET rms %.0f, DRY %.0f (the input), SYNTH %.0f (the carrier)", r0, r1, r2);
+    check(r0 < 50.0 && r1 > 300.0 && r2 > 300.0, t);
+    /* OUTPUTS: contact sheets */
+    for (i = 0; i < 3u; i++) {
+        stem_layout = (uint8_t)lays[i], usb_layout_mode = (uint8_t)lays[i];
+        idle(4);
+        mesh_go(MZ_FX);
+        mz.fxp = MZ_FXP_OUT;
+        ui.force = 1;
+        idle(2);
+        snprintf(nm, sizeof nm, "fx-outputs-%u", lays[i]);
+        shot(nm);
+        sane(nm);
+    }
+    mesh_go(MZ_HOME);
+    stem_layout = 0, usb_layout_mode = 0, stem_feed = sf0;
+    idle(4);
+}
 static void slot_test(void)
 {
     char t[200], nm[40];
@@ -1494,6 +1617,7 @@ int main(int argc, char **argv)
         for (i = 0; i < MSL_N; i++)                     /* (the slots' pages turned: back, item 8) */
             mesh_set(MSL_ID(0, i), MESH_SL[i].d.def), mesh_set(MSL_ID(1, i), MESH_SL[i].d.def);
         mesh_set(MID_SWFOL, 0), mesh_set(MID_SLOTA, 0), mesh_set(MID_SLOTB, 0), mesh_set(MID_GSWEEP, 0);
+        mesh_set(MID_MAIN, 0), mesh_set(MID_SPUNCH, SFX_PUNCH);   /* (OUTPUTS turned: WET, item 11) */
         idle(2);
     }
 #endif
@@ -1611,6 +1735,10 @@ int main(int argc, char **argv)
             check(ok1 && mprj.mv[MSL_ID(0, MSL_LPCUT)] == 127 && mprj.mv[MSL_ID(1, MSL_LPCUT)] == 127 &&
                   mprj.mv[MSL_ID(0, MSL_LRATE)] == 12 && mprj.rsv == MPRJ_REV,
                   "item 8: a project from before the slots: their settings at the defaults (LP CUT open), not 0");
+            mprj.rsv = 2, mprj.mv[MID_MAIN] = 3, mprj.sum = mst_sum(&mprj, sizeof mprj);
+            ok1 = mprj_ok();
+            check(ok1 && mprj.mv[MID_MAIN] == 0 && mprj.rsv == MPRJ_REV && mprj.sum == mst_sum(&mprj, sizeof mprj),
+                  "item 11: a project from before the outputs: MAIN OUT WET (the mix as it was), the sum kept true");
         }
         /* item 15: bank F, each input's level under its TRIM as the voice comes in */
         fb_set(5);
@@ -1810,6 +1938,7 @@ int main(int argc, char **argv)
             trk[0].nheld = 0;
         }
         slot_test();                                     /* (items 8-9: the filter slots, the MS voice beside an external carrier) */
+        outs_test();                                     /* (item 11: the stem pairs, their rings, MAIN OUT) */
         mesh_v[MID_VOCON] = mesh_v[MID_HARMON] = 0;
         mz_units_apply();
         idle(20);
