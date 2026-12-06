@@ -2027,6 +2027,12 @@ static uint16_t uin_pk[2];
 static uint8_t uin_rt_l, uin_rt_r;                      /* this block's destinations (smk_vocoder.h UD_*: UD_N none) */
 #if SMK_MESH_BUILD
 static uint16_t uin_apk;                                /* the input's peak since the arp last took it (mesh_arp.h GATE VOICE) */
+/* a route change fades (ROADMAP item 22; the owner, 2026-12-06: clicks routing IN 1): the channel out of its old
+ * destination (~1.5 ms), then into the new one (~1.5 ms); uin_block switches it once it is silent. Per channel: the
+ * route it plays, its gain (Q15) and the gain it moves to; uin_ran: uin_take ran the samples (else: no input, at once) */
+static uint8_t uin_cur[2] = {0xFFu, 0xFFu}, uin_ran;
+static int32_t uin_rg[2] = {32768, 32768}, uin_rgt[2] = {32768, 32768};
+#define UIN_RG_STEP 512                                 /* (64 samples each way: 1.45 ms at 44.1 kHz) */
 #endif
 static int32_t uin_tg_l = 4096, uin_tg_r = 4096;        /* this block's TRIM L / R (Q12; 4096: 0 dB, exact) */
 static void uin_take(int32_t *out, int16_t *mono, uint32_t n)
@@ -2115,6 +2121,15 @@ static void uin_take(int32_t *out, int16_t *mono, uint32_t n)
 #if SMK_MESH_BUILD
                 uin_apk = (uint16_t)(ml > uin_apk ? (ml > 32768u ? 32768u : ml) : uin_apk);
                 uin_apk = (uint16_t)(mr > uin_apk ? (mr > 32768u ? 32768u : mr) : uin_apk);
+                uin_ran = 1u;
+                if ((uin_rg[0] & uin_rg[1] & uin_rgt[0] & uin_rgt[1]) != 32768) {   /* (a route changing: its fade,
+                                                         * after the meters; at rest nothing, exactly as it came) */
+                    uint32_t c;
+                    for (c = 0; c < 2u; c++)
+                        uin_rg[c] = uin_rg[c] < uin_rgt[c] ? (uin_rg[c] + UIN_RG_STEP > uin_rgt[c] ? uin_rgt[c] : uin_rg[c] + UIN_RG_STEP)
+                                                           : (uin_rg[c] - UIN_RG_STEP < uin_rgt[c] ? uin_rgt[c] : uin_rg[c] - UIN_RG_STEP);
+                    vl = (vl * uin_rg[0]) >> 15, vr = (vr * uin_rg[1]) >> 15;
+                }
 #endif
                 if (rl == rr) {
                     if (rl < UD_N)
@@ -2155,10 +2170,26 @@ static void mesh_vox(uint32_t n);
 static void uin_block(uint32_t n)                       /* fx.c mix_block: the input for this block, each channel to its
                                                          * destination (smk_vocoder.h IN L / IN R) */
 {
+#if SMK_MESH_BUILD
+    {                                                   /* (item 22: a new route waits for the old one's fade out; both
+                                                         * channels, as two inputs sharing a destination are averaged: one
+                                                         * leaving would step the other 6 dB) */
+        uint8_t want[2] = {(uint8_t)VOC_UDST(VOC_ROUTE(voc_inl)), (uint8_t)VOC_UDST(VOC_ROUTE(voc_inr))};
+        uint32_t ch = want[0] != uin_cur[0] || want[1] != uin_cur[1];
+        if (uin_cur[0] == 0xFFu || (ch && !uin_rg[0] && !uin_rg[1]))
+            uin_cur[0] = want[0], uin_cur[1] = want[1], ch = 0;   /* (the first block, or silent: switch) */
+        uin_rgt[0] = uin_rgt[1] = ch ? 0 : 32768;
+        uin_rt_l = uin_cur[0], uin_rt_r = uin_cur[1];
+    }
+    uin_ran = 0u;
+#else
     uin_rt_l = (uint8_t)VOC_UDST(VOC_ROUTE(voc_inl)), uin_rt_r = (uint8_t)VOC_UDST(VOC_ROUTE(voc_inr));
+#endif
     uin_tg_l = VOC_TRIM_Q12[voc_trim[0] % VOC_TRIM_N], uin_tg_r = VOC_TRIM_Q12[voc_trim[1] % VOC_TRIM_N];
     uin_take(0, uin_dst[0], n);
 #if SMK_MESH_BUILD
+    if (!uin_ran)                                       /* (no input played: nothing to fade, the gains at their aims) */
+        uin_rg[0] = uin_rgt[0], uin_rg[1] = uin_rgt[1];
     if (uin_rt_l == UD_VOX || uin_rt_r == UD_VOX)
         mesh_vox(n);                                    /* (VOICE > BOTH: to the unit heading the chain, ms_voice.c) */
 #endif

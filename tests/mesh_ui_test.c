@@ -1033,6 +1033,40 @@ int main(int argc, char **argv)
             mz_units_apply();
             idle(5);
         }
+        /* item 22 (the owner, 2026-12-06: clicks routing IN 1): a route change fades the channel out of the old
+         * destination, then into the new one, not a step */
+        {                                                /* (a block at a time: the host's half buffer is 8 of them) */
+            uint32_t k, cu[5];
+            int32_t g[5], st = 0, prev, mx = 0;
+            int16_t pair = mesh_v[MID_INPAIR];
+            mesh_v[MID_INPAIR] = 0;                      /* (STEREO PAIR off: IN 2 its own route) */
+            voc_inl = voc_inr = VR_T3;
+            host_ms(20);
+            prev = voc_in[CTL - 1u];
+            voc_inl = VR_HARM;
+            for (k = 0; k < 5u; k++) {
+                uint32_t s;
+                felucca_dbg.in_audio = 1;
+                audio_block(abuf, CTL);
+#if MIX_PIPE
+                mix_tail_wait();
+#endif
+                felucca_dbg.in_audio = 0;
+                cu[k] = uin_cur[0], g[k] = uin_rg[0];
+                for (s = 0; s < CTL; s++) {             /* (the vocoder's voice, sample to sample: the largest step) */
+                    int32_t v = voc_in[s], d = v - prev;
+                    d = d < 0 ? -d : d, st = d > st ? d : st, prev = v;
+                    mx = (v < 0 ? -v : v) > mx ? (v < 0 ? -v : v) : mx;
+                }
+            }
+            printf("mesh: route fade, a block each: on %u %u %u %u %u  gain %d %d %d %d %d  (voice: peak %d, largest step %d)\n",
+                   cu[0], cu[1], cu[2], cu[3], cu[4], g[0], g[1], g[2], g[3], g[4], mx, st);
+            check(cu[0] == UD_T3 && g[0] == 16384 && cu[1] == UD_T3 && g[1] == 0 && cu[2] == UD_HARM && g[2] == 16384 &&
+                  g[3] > g[2] && g[4] == 32768 && uin_cur[1] == UD_T3 && uin_rg[1] == 32768,   /* (block 4: the host's ring runs dry) */
+                  "item 22: IN 1's route change: out of the vocoder (1.45 ms), switched silent, into the harmoniser");
+            voc_inl = voc_inr = VR_VOX, mesh_v[MID_INPAIR] = pair;
+            host_ms(10);
+        }
         host_feed = 0;
         /* the LINE filters an input (the owner, 2026-12-06: "cutoff does nothing, sweep is mainly volume"): IN 1 + 2
          * to the LINE (track 2), PATH FILTER; the output with the LPF shut and open, the HPF open and shut */
