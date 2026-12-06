@@ -1200,6 +1200,13 @@ static int track_skip(track_t *t)
     if (HM_LANE_ON(k) && hm_send[k & 3u])               /* (the insert order: a downed fader still feeds its lane) */
         return 0;
 #endif
+#if SMK_MESH_BUILD
+    if (t == &trk[VOC_TRK]) {
+        ms_pins();                                      /* (track 2's LEVEL is the LINE's: held even while 3 rests) */
+        if (ms_drylv() || msd.glv)                      /* (MS LEVEL up: VOC down still renders the MS voice) */
+            return 0;
+    }
+#endif
     if (t->p[P_LEVEL] || !t->mix_on || t->lvl)
         return 0;
     for (i = 0; i < NVOICE; i++)
@@ -1212,6 +1219,10 @@ static void mix_part_run(track_t *t, uint32_t n, mixacc_t *mx, int32_t *b)
 {
     uint32_t i;
     int32_t g0 = 32767 - t->att, g1 = gain_next(t);
+#if SMK_MESH_BUILD
+    if (t == &trk[VOC_TRK])
+        msd.pk = msd.vpk = 0;                           /* (the meters: nothing unless it mixes below) */
+#endif
 #if BOARD_SMK37
     if (track_skip(t)) {
         slicer_track(t, 0, n);                          /* (the step clock runs on) */
@@ -1323,19 +1334,43 @@ static void mix_part_run(track_t *t, uint32_t n, mixacc_t *mx, int32_t *b)
             return;
         }
 #endif
+#if SMK_MESH_BUILD
+        const int32_t *md = 0;                          /* track 3: MS LEVEL's dry voice (smk_vocoder.h ms_dry) */
+        int32_t ml0 = 0, mdl = 0, mpk = 0, vpk = 0;
+        if (t == &trk[VOC_TRK]) {
+            ml0 = msd.glv;
+            msd.glv = mix_glide(ml0, LEVEL_Q12[clamp(ms_drylv(), 0, 127)]);
+            mdl = (msd.glv - ml0) >> CTL_LOG2;
+            md = ms_dry;
+        }
+#endif
         for (i = 0; i < n; i++) {
             int32_t lv = lvl0 + dl * (int32_t)i, bi = b[i], x = MULQ12R(bi, lv, 2), a;   /* (#4) rounded, all of b: 8 loud
                                                          * voices in 32 bits as ((b >> 2) * lv) >> 10 was */
             int32_t xs, g = ga + (((gb - ga) * (int32_t)i) >> CTL_LOG2);
+#if SMK_MESH_BUILD
+            int32_t y = md ? MULQ12R(md[i], ml0 + mdl * (int32_t)i, 2) : 0;
+#endif
             if (g < 32767) {                            /* (always, at rest: mulq15(32767, 32767) is 32766) */
                 g >>= 3;                                /* (Q12: no 32-bit overflow) */
                 x = MULQ12R(x, g, 4);
+#if SMK_MESH_BUILD
+                y = MULQ12R(y, g, 4);                   /* (the lane's MUTE: the MS voice too) */
+#endif
             }
 #if SMK_MESH_BUILD
+            if (md) {                                   /* (the meters: VOC the vocoded voice, MS the dry one) */
+                int32_t ay = y < 0 ? -y : y, ax = x < 0 ? -x : x;
+                if (ay > mpk)
+                    mpk = ay;
+                if (ax > vpk)
+                    vpk = ax;
+            }
             if (mesh_ch == MCH_VH && t == &trk[VOC_TRK]) {   /* (VOC > HARM: into the harmoniser, not the mix) */
                 mesh_ctap(i, x);
                 x = 0;
             }
+            x += y;                                     /* (the dry MS voice: the mix, never the harmoniser) */
 #endif
 #if BOARD_SMK37
             if (tp_on)
@@ -1364,6 +1399,10 @@ static void mix_part_run(track_t *t, uint32_t n, mixacc_t *mx, int32_t *b)
         }
         TIM_LAP(TS_M1 + (uint32_t)(t - trk) % NPART, tc);
         t->peak = pk;
+#if SMK_MESH_BUILD
+        if (md)
+            msd.pk = mpk, msd.vpk = vpk;
+#endif
     }
 }
 

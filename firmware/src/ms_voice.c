@@ -82,10 +82,12 @@ static void ms_pins(void)
     ma_mlen = (uint8_t)mesh_v[MID_MLEN], ma_gpat = (uint8_t)mesh_v[MID_GPAT];   /* (the ARP: PLAYED's length, MS GATE) */
     trk[1].p[P_DLY] = mesh_v[MID_LINE + MID_FXSEND];    /* the LINE's sends: track 2's (smk_vocoder.h VOC_TRK_IN) */
     trk[1].p[P_REV] = mesh_v[MID_LINE + MID_REVSEND];
+    trk[1].p[P_LEVEL] = mesh_v[MID_LLINE];             /* bank A's LINE: track 2's LEVEL (ROADMAP item 14) */
     stg.mode = (uint8_t)mesh_v[MID_SMODE], stg.time = (uint8_t)mesh_v[MID_STIME];   /* the FX STAGE (fx.c mesh_stage.h) */
     stg.low = (int8_t)mesh_v[MID_SLOW], stg.high = (int8_t)mesh_v[MID_SHIGH];
     stg.lim = (uint8_t)mesh_v[MID_SLIM], stg.rate = (uint8_t)mesh_v[MID_SRATE], stg.rret = (uint8_t)mesh_v[MID_RRET];
 }
+static int32_t ms_drylv(void) { return mesh_v[MID_LMS]; }   /* bank A's MS: the dry MS voice (fx.c, track 3's mix) */
 static void ms_block(void)
 {
     ms_pins();

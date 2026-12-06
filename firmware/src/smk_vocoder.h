@@ -145,6 +145,13 @@ static inline void mesh_ctap(uint32_t i, int32_t x)   /* a sample of the head un
     int32_t v = clamp(x >> 4, -95998, 95998);
     mesh_cb[mesh_cw & 1u][i & (VOC_MAXN - 1u)] = (int16_t)clamp((v * 22370) >> 11, -32768, 32767);
 }
+/* bank A's MS LEVEL (ROADMAP item 14): the MS voice dry, taken before the vocoder (VOC on or off), mixed on track 3
+ * after its LEVEL (VOC: the vocoded voice only) at its own level, glided; its own meter. Written by track 3's render
+ * (voice.c), read by its mix (fx.c) on the same core, in turn (mix_part_run) */
+static int32_t ms_dry[VOC_MAXN] __attribute__((section(".pool")));
+static struct { int32_t glv, pk, vpk; } msd __attribute__((section(".pool")));   /* (the glide; MS's and VOC's peaks) */
+static int32_t ms_drylv(void);           /* (ms_voice.c: MS LEVEL, 0..127) */
+static void ms_pins(void);
 #endif
 #define UIN_DST 1                        /* (usb.c: the destinations are here) */
 /* SETUP > TRIM L / TRIM R (2026-11-11, the owner: "the input levels is the key"; the voice came in at -4 dBFS peaks):

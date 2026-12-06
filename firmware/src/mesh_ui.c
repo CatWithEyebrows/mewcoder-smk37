@@ -960,7 +960,7 @@ static void mz_home_paint(void)
                 cv_text(x, y, &FONT_S, st, sel ? C_WHITE : TE_G3);
                 if (both && !mesh_v[MID_CHAIN] && ((ln == LN_VOC) == (mesh_v[MID_ORDER] == 0)))
                     cv_text(x + text_w(&FONT_S, st) + 8, y, &FONT_S, "> 2", TE_G3);   /* (the head: into lane 2) */
-                mz_meter(y + 21, trk[ln == LN_VOC ? VOC_TRK : 0u].peak, ln == LN_VOC ? MID_LVOC : MID_LHARM, c);
+                mz_meter(y + 21, ln == LN_VOC ? msd.vpk : trk[0].peak, ln == LN_VOC ? MID_LVOC : MID_LHARM, c);
             }
             if (pos == 0u && both && !mesh_v[MID_CHAIN]) {   /* (the chain's flow: lane 1 into lane 2) */
                 int32_t r;
@@ -973,7 +973,7 @@ static void mz_home_paint(void)
             x = cv_text(x, y, &FONT_S, cn, !mz.line ? C_WHITE : TE_G3) + 6;   /* (the open patch white, the LINE in
                                                          * its colour: the one K1-K3 PERFORM and banks B, C act on) */
             cv_text(x, y, &FONT_S, "+ LINE", mz.line ? MZ_LINE_C : TE_G3);
-            mz_meter(y + 21, trk[VOC_TRK].peak, MID_LMS, c);
+            mz_meter(y + 21, msd.pk, MID_LMS, c);       /* (the dry MS voice: fx.c) */
             mtr_update();
             lv = mtr_lv[ch], pk = mtr_pk[ch];
             cv_text(32, y + 27, &FONT_M, li == 3u ? "IN *" : li ? (ch ? "IN 2" : "IN 1") : "--", MZ_LINE_C);

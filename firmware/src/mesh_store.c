@@ -53,6 +53,7 @@ typedef struct {                                       /* a build 1 / 2 project 
     uint32_t sum;
 } mesh_proj1_t;
 #define MPRJ_OLD ((uint32_t)sizeof(mesh_proj1_t))
+#define MPRJ_REV 1u                                    /* mesh_proj_t.rsv: 1 = item 14's MS LEVEL (mprj_ok converts 0) */
 _Static_assert(sizeof(mesh_set_t) <= ST_PAYLOAD_MAX && sizeof(mesh_proj_t) <= ST_PAYLOAD_MAX, "Mesh: one sector each");
 
 static mesh_set_t mset __attribute__((section(".pool")));
@@ -154,10 +155,12 @@ static void mprj_capture(void)
     vocset_fill();
     mprj.voc = vocset;
     memcpy(mprj.arp, mal, sizeof mprj.arp);
+    mprj.rsv = MPRJ_REV;
     mprj.sum = mst_sum(&mprj, sizeof mprj);
 }
 static int mprj_ok(void)
 {
+    int ok;
     if (mprj.magic == MESH_PRJ_MAGIC && mprj.size == MPRJ_OLD &&      /* (an older Mesh project: the ARP at its defaults) */
         ((const mesh_proj1_t *)(const void *)&mprj)->sum == mst_sum(&mprj, MPRJ_OLD)) {
         uint32_t l;
@@ -168,7 +171,15 @@ static int mprj_ok(void)
         mprj.size = sizeof mprj;
         mprj.sum = mst_sum(&mprj, sizeof mprj);
     }
-    return mprj.magic == MESH_PRJ_MAGIC && mprj.size == sizeof mprj && mprj.sum == mst_sum(&mprj, sizeof mprj);
+    ok = mprj.magic == MESH_PRJ_MAGIC && mprj.size == sizeof mprj && mprj.sum == mst_sum(&mprj, sizeof mprj);
+    if (ok && mprj.rsv < 1u) {                         /* (before item 14 MS LEVEL did nothing, saved at 100: the dry MS
+                                                         * voice off beside the vocoder; VOC off, the voice it was, at VOC's
+                                                         * level. LINE's 100 is track 2's LEVEL as it was) */
+        mprj.mv[MID_LMS] = mprj.mv[MID_VOCON] ? 0 : mprj.mv[MID_LVOC];
+        mprj.rsv = MPRJ_REV;
+        mprj.sum = mst_sum(&mprj, sizeof mprj);
+    }
+    return ok;
 }
 static void mprj_apply(int boot)                       /* mprj into the working project (a load: as SLOOP's, project_apply) */
 {

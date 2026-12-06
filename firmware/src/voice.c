@@ -1266,6 +1266,15 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
             t->p[P_E0 + i] = pe_new[i];
         t->xf--;
     }
+#if SMK_UAC_IN_PROBE && SMK_MESH_BUILD
+    if (vms)                                            /* MS LEVEL's dry voice, before the vocoder; VOC off: the voice
+                                                         * is only that (track 3's LEVEL is the vocoded voice's) */
+        for (i = 0; i < n && i < VOC_MAXN; i++) {
+            ms_dry[i] = vext ? 0 : out[i];
+            if (!vst)
+                out[i] = 0;
+        }
+#endif
 #if SMK_UAC_IN_PROBE
     if (vext)
         voc_ext_carrier(out, n);                        /* IN L / IN R = CARRIER: the channel, gated */

@@ -911,7 +911,7 @@ int main(int argc, char **argv)
      * and, chained, the head unit's output reaching the other's input */
     {
         static const struct { int v, h, par, hv; const char *name; } M[] = {
-            {0, 0, 0, 0, "neither (the voice on track 3, dry)"}, {1, 0, 0, 0, "VOC"}, {0, 1, 0, 0, "HARM"},
+            {0, 0, 0, 0, "neither (the MS voice dry, MS LEVEL up)"}, {1, 0, 0, 0, "VOC"}, {0, 1, 0, 0, "HARM"},
             {1, 1, 1, 0, "PARALLEL"}, {1, 1, 0, 0, "CHAIN VOC > HARM"}, {1, 1, 0, 1, "CHAIN HARM > VOC"}};
         uint32_t m;
         uin_mode = 1u;
@@ -924,6 +924,8 @@ int main(int argc, char **argv)
             int32_t pk = 0;
             mesh_v[MID_VOCON] = (int16_t)M[m].v, mesh_v[MID_HARMON] = (int16_t)M[m].h;
             mesh_v[MID_CHAIN] = (int16_t)M[m].par, mesh_v[MID_ORDER] = (int16_t)M[m].hv;
+            mesh_v[MID_LMS] = (int16_t)(M[m].v || M[m].h ? 0 : 100);   /* (item 14: neither unit, the MS voice is MS
+                                                         * LEVEL's; its default 0) */
             mz_units_apply();
             idle(40);
             host_e_clear();
@@ -943,6 +945,54 @@ int main(int argc, char **argv)
                 check(mesh_ch == (M[m].hv ? MCH_HV : MCH_VH) && pk > 100, "  .. chained: the head unit feeds the other");
             else
                 check(mesh_ch == MCH_OFF, "  .. not chained");
+        }
+        mesh_v[MID_LMS] = 0;
+        /* item 14 (the owner, 2026-12-06: "we can't just use MS to hear the MS voice"): bank A's MS is the dry MS voice
+         * beside the vocoder, VOC the vocoded voice alone, each with its own meter; both down, track 3 is silent */
+        {
+            static const struct { int16_t voc, ms; const char *n; } L[] = {{100, 0, "VOC 100, MS 0"},
+                {0, 100, "VOC 0, MS 100"}, {100, 100, "VOC 100, MS 100"}, {0, 0, "VOC 0, MS 0"}};
+            double r[4];
+            int32_t vp[4], mp[4];
+            int16_t lv0 = trk[VOC_TRK].p[P_LEVEL];
+            uint32_t q;
+            mesh_v[MID_VOCON] = 1, mesh_v[MID_HARMON] = 0, mesh_v[MID_CHAIN] = mesh_v[MID_ORDER] = 0;
+            mz_units_apply();
+            idle(10);
+            trk_note_on(&trk[VOC_TRK], 57u, 100u);       /* (the carrier again: a mode change lets track 3's voices go) */
+            for (q = 0; q < 4u; q++) {
+                trk[VOC_TRK].p[P_LEVEL] = L[q].voc, mesh_v[MID_LMS] = L[q].ms;
+                idle(20);
+                host_e_clear();
+                vp[q] = mp[q] = 0;
+                for (j = 0; j < 30u; j++) {
+                    frame();
+                    vp[q] = msd.vpk > vp[q] ? msd.vpk : vp[q], mp[q] = msd.pk > mp[q] ? msd.pk : mp[q];
+                }
+                r[q] = host_rms();
+                printf("mesh: levels %-18s out rms %9.1f  VOC meter %7d  MS meter %7d\n", L[q].n, r[q], vp[q], mp[q]);
+            }
+            check(r[0] > 1.0 && vp[0] > 0 && mp[0] == 0, "item 14: VOC up, MS down: the vocoder alone, VOC's meter only");
+            check(r[1] > 1.0 && mp[1] > 0 && vp[1] == 0, "item 14: VOC down, MS up: the MS voice heard alone, MS's meter only");
+            check(r[2] > r[0] && r[2] > r[1], "item 14: both up: the vocoder and the dry MS voice together");
+            check(r[3] < 1.0 && vp[3] == 0 && mp[3] == 0, "item 14: both down: track 3 silent");
+            trk[VOC_TRK].p[P_LEVEL] = lv0, mesh_v[MID_LMS] = 0;
+        }
+        /* item 14: a project saved before it (MS LEVEL did nothing, kept at 100) loads as it sounded */
+        {
+            int ok1, ok2, ok3;
+            int16_t a, b, c;
+            mprj_capture();
+            check(mprj.rsv == MPRJ_REV, "item 14: a project saved now carries its revision");
+            mprj.rsv = 0, mprj.mv[MID_LMS] = 100, mprj.mv[MID_VOCON] = 1, mprj.sum = mst_sum(&mprj, sizeof mprj);
+            ok1 = mprj_ok(), a = mprj.mv[MID_LMS];
+            mprj.rsv = 0, mprj.mv[MID_LMS] = 100, mprj.mv[MID_VOCON] = 0, mprj.mv[MID_LVOC] = 90;
+            mprj.sum = mst_sum(&mprj, sizeof mprj);
+            ok2 = mprj_ok(), b = mprj.mv[MID_LMS];
+            mprj.mv[MID_LMS] = 77, mprj.sum = mst_sum(&mprj, sizeof mprj);
+            ok3 = mprj_ok(), c = mprj.mv[MID_LMS];
+            check(ok1 && ok2 && ok3 && a == 0 && b == 90 && c == 77 && mprj.rsv == MPRJ_REV,
+                  "item 14: an older project: VOC on, MS 0 (no dry voice added); VOC off, MS at VOC's level; a new one kept");
         }
         host_feed = 0;
         /* the LINE filters an input (the owner, 2026-12-06: "cutoff does nothing, sweep is mainly volume"): IN 1 + 2
@@ -969,6 +1019,14 @@ int main(int argc, char **argv)
             }
             check(r[1] < r[0] * 0.1 && r[2] < r[0] * 0.7, "LINE: the LPF closing takes the input down (shut: under -20 dB)");
             check(r[3] < r[0] * 0.3, "LINE: the HPF closing takes the input down");
+            mesh_set(MID_LINE + MID_LPCUT, 127), mesh_set(MID_LINE + MID_HPCUT, 0);
+            mesh_set(MID_LLINE, 0);                      /* item 14: bank A's LINE is track 2's LEVEL */
+            idle(20);
+            host_e_clear();
+            idle(30);
+            printf("mesh: LINE fader 0                out rms %9.1f\n", host_rms());
+            check(trk[1].p[P_LEVEL] == 0 && host_rms() < r[0] * 0.01, "item 14: bank A's LINE at 0 silences the LINE");
+            mesh_set(MID_LLINE, 100);
             voc_inl = VR_VOX, voc_inr = VR_VOX;
             host_feed = 0;
         }
