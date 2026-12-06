@@ -6,7 +6,7 @@
      keep port 1. Colours: Catppuccin Mocha (MIT) neutrals and knob colours, the units' colours (§1a): VOC magenta,
      HARM cyan, MS yellow, LINE violet; K5-K8 Blue / Green / Yellow / Peach. Drawn pages (§9.3): the lanes' meters and
      the signal flow (HOME), the MS filters' curve and envelopes, the STAGE's repeats, the ARP's rhythm ring, the filter
-     slots' passbands, the outputs. ?demo (served from the repo: py -m http.server, web/mesh-editor.html?demo): a unit
+     slots' passbands, the outputs; the MS / SLOTS pictures dragged (§9.3a); SCOPE: the USB audio (Web Audio). ?demo (served from the repo: py -m http.server, web/mesh-editor.html?demo): a unit
      simulated from tests/mesh_proto_vectors.json, the firmware's own replies, for a look without the SMK-37. -->
 <html lang="en">
 <head>
@@ -51,17 +51,17 @@ main { padding: 14px; max-width: 1240px; }
 .sec { margin: 0 0 14px; }
 .sec h3 { margin: 0 0 6px; font-size: 12px; color: var(--uc); font-weight: 700; letter-spacing: .1em; display: flex; align-items: center; gap: 8px; }
 .sec h3::after { content: ""; flex: 1; height: 1px; background: color-mix(in srgb, var(--uc) 35%, transparent); }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(132px, 100%), 1fr)); gap: 8px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(108px, 100%), 1fr)); gap: 6px; }
 #hcats { height: 40px; margin: -8px 0 -8px -4px; }
-.ctl { position: relative; background: color-mix(in srgb, var(--uc) 10%, var(--base)); border-radius: 10px; padding: 8px 8px 7px;
-  border: 1px solid color-mix(in srgb, var(--kc) 30%, transparent); display: flex; flex-direction: column; align-items: center; min-height: 128px; }
+.ctl { position: relative; background: color-mix(in srgb, var(--uc) 10%, var(--base)); border-radius: 8px; padding: 5px 5px 4px;
+  border: 1px solid color-mix(in srgb, var(--kc) 30%, transparent); display: flex; flex-direction: column; align-items: center; min-height: 104px; }
 .ctl:hover { border-color: var(--kc); }
 .ctl .lab { font-size: 11px; color: var(--sub1); letter-spacing: .06em; font-weight: 600; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .ctl .val { font-family: Consolas, monospace; color: var(--kc); white-space: nowrap; font-size: 13px; margin-top: 2px; }
 .ctl.dim { background: repeating-linear-gradient(135deg, var(--base) 0 6px, var(--mantle) 6px 12px); border-color: var(--s0); }
 .ctl.dim .val, .ctl.dim .lab { color: var(--ov1); }
 .ctl.dim::after { content: "NOT BUILT"; position: absolute; top: 4px; right: 6px; font-size: 8px; color: var(--ov1); letter-spacing: .08em; }
-.knob { width: 72px; height: 72px; margin: 4px 0 0; cursor: ns-resize; touch-action: none; outline: none; }
+.knob { width: 72px; height: 72px; margin: 2px 0 0; cursor: ns-resize; touch-action: none; outline: none; }
 .knob:focus-visible { filter: drop-shadow(0 0 3px var(--kc)); }
 .ctl.seg-ctl { justify-content: space-between; }
 .seg { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 8px; width: 100%; }
@@ -72,6 +72,14 @@ main { padding: 14px; max-width: 1240px; }
 .pic { background: var(--mantle); border-radius: 10px; padding: 8px 10px; margin: 0 0 10px; border-left: 4px solid var(--uc); }
 .pic svg { display: block; width: 100%; height: auto; }
 .pics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 10px; }
+.pics.one { grid-template-columns: 1fr; }
+.pic.live svg { touch-action: none; }
+.pic .tabs { margin: 0 0 6px; }
+.scope-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 10px; }
+.scope-bar select, .scope-bar button { background: var(--s0); color: var(--text); border: 0; border-radius: 6px; padding: 6px 10px; font: inherit; cursor: pointer; }
+.scope-bar button.on { background: var(--k1); color: var(--crust); font-weight: 600; }
+.scope-bar .rd { font-family: Consolas, monospace; color: var(--sub1); margin-left: auto; }
+canvas.scope { display: block; width: 100%; height: 360px; background: var(--base); border-radius: 8px; }
 .lanes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
 .lane { --uc: var(--perf); border-radius: 10px; padding: 10px 12px; background: color-mix(in srgb, var(--uc) 16%, var(--base));
   border-top: 4px solid var(--uc); display: flex; flex-direction: column; gap: 8px; }
@@ -257,6 +265,7 @@ const PAGES = [
   { key: "PERFORM", groups: ["PERFORM"], unit: "PERFORM", sub: "the punch-ins, the motion" },
   { key: "SCALE / CHORD", groups: ["CHORD"], unit: "PERFORM" },
   { key: "INPUT", groups: ["INPUT"], unit: "LINE", sub: "IN 1, IN 2" },
+  { key: "SCOPE", groups: [], unit: "PERFORM", special: "scope", sub: "the SMK-37's USB audio, live: wave, spectrum, X-Y" },
   { key: "ABOUT", groups: [], unit: "PERFORM", special: "about" },
 ];
 
@@ -265,7 +274,7 @@ const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) 
 const NS = "http://www.w3.org/2000/svg";
 const sv = (tag, at = {}, parent) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (parent) parent.append(e); return e; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-let midi = null, inP = null, outP = null, S = null, info = null, page = "HOME", tab = 0, lane = 0, demo = null;
+let midi = null, inP = null, outP = null, S = null, info = null, page = "HOME", tab = 0, lane = 0, demo = null, egView = 1;
 const desc = new Map();                                   // id -> DESC
 const vals = new Map();                                   // "id:lane" -> {value, text}
 const ctls = new Map();                                   // "id:lane" -> update(value, text)
@@ -430,13 +439,67 @@ function groupIds(name) {
   const gi = info ? info.groups.indexOf(name) : -1;
   return [...desc.keys()].filter(id => desc.get(id).group === gi).sort((a, b) => a - b);
 }
-function pic(w, h, draw) {                                // a drawn picture, redrawn as its values move
-  const box = el("div", "pic"), s = sv("svg", { viewBox: `0 0 ${w} ${h}`, preserveAspectRatio: "xMidYMid meet" });
-  box.append(s);
-  const go = () => { s.innerHTML = ""; draw(s, w, h); };
+function pic(w, h, draw) {                                // a drawn picture, redrawn as its values move; its handles
+  const box = el("div", "pic"), s = sv("svg", { viewBox: `0 0 ${w} ${h}`, preserveAspectRatio: "xMidYMid meet" });   // (s._h,
+  box.append(s);                                          // hd()) dragged: as a knob, the knob below following
+  let H = [], hot = -1, drag = null;
+  const go = () => {
+    s.innerHTML = ""; s._h = []; draw(s, w, h); H = s._h;
+    if (H.length) box.classList.add("live");
+    H.forEach((q, i) => sv("circle", { cx: q.x, cy: q.y, r: i === hot ? 8 : 6, fill: i === hot ? q.c : "var(--crust)", stroke: q.c, "stroke-width": 2.5 }, s));
+    const q = H[hot];
+    if (q && q.tip) {
+      const t = q.tip(), tw = t.length * 7 + 14, tx = clamp(q.x - tw / 2, 2, w - tw - 2), ty = q.y > 40 ? q.y - 34 : q.y + 14;
+      sv("rect", { x: tx, y: ty, width: tw, height: 20, rx: 5, fill: "var(--crust)", stroke: q.c }, s);
+      txt(s, tx + tw / 2, ty + 14, t, "var(--text)", 11, "middle");
+    }
+  };
+  const at = e => { const m = s.getScreenCTM(); if (!m) return [0, 0]; const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse()); return [p.x, p.y]; };
+  const near = (x, y) => { let b = -1, bd = 20 * 20; H.forEach((q, i) => { const d = (q.x - x) ** 2 + (q.y - y) ** 2; if (d < bd) { bd = d; b = i; } }); return b; };
+  s.onpointerdown = e => {
+    const [x, y] = at(e), i = near(x, y);
+    if (i < 0) return;
+    e.preventDefault(); s.setPointerCapture(e.pointerId);
+    drag = { x, y, mv: H[i].grab() }; hot = i; go();
+  };
+  s.onpointermove = e => {
+    const [x, y] = at(e);
+    if (drag && s.hasPointerCapture(e.pointerId)) { drag.mv(x, y, x - drag.x, y - drag.y, e.shiftKey); return; }
+    const i = near(x, y);
+    if (i !== hot) { hot = i; s.style.cursor = i < 0 ? "" : H[i].cur; go(); }
+  };
+  s.onpointerup = s.onpointercancel = () => { drag = null; go(); };
+  s.onpointerleave = () => { if (!drag && hot >= 0) { hot = -1; s.style.cursor = ""; go(); } };
+  s.ondblclick = e => { const [x, y] = at(e), i = near(x, y); if (i >= 0) H[i].reset(); };
   go(); redraws.push(go);
   return box;
 }
+function picSet(id, v, ln = 0) {                          // a picture's drag: a knob's turn (the SET at most every 30 ms)
+  const d = desc.get(id);
+  if (!d) return;
+  v = clamp(Math.round(v), d.min, d.max);
+  if (v === V(id, ln)) return;
+  send(id, v, ln);
+  const u = ctls.get(`${id}:${ln}`);
+  if (u) u(v, T(id, ln));
+}
+// a handle at x, y: xs / ys what the axis moves, {id, k} (k values a px) or {id, abs: px -> value}; shift: fine
+function hd(s, x, y, c, xs, ys, tip) {
+  if (xs && !desc.has(xs.id)) xs = null;
+  if (ys && !desc.has(ys.id)) ys = null;
+  if (!xs && !ys) return;
+  s._h.push({ x, y, c, tip, cur: xs && ys ? "move" : xs ? "ew-resize" : "ns-resize",
+    grab() {
+      const x0 = xs && V(xs.id), y0 = ys && V(ys.id);
+      return (px, py, dx, dy, fine) => {
+        const f = fine ? 0.25 : 1;
+        if (xs) picSet(xs.id, xs.abs ? xs.abs(px) : x0 + dx * xs.k * f);
+        if (ys) picSet(ys.id, ys.abs ? ys.abs(py) : y0 + dy * ys.k * f);
+      };
+    },
+    reset() { for (const a of [xs, ys]) if (a) picSet(a.id, desc.get(a.id).def); } });
+}
+const tipOf = (...L) => () => L.map(([n, id]) => `${n} ${T(id) || V(id)}`).join("  ");
 const txt = (s, x, y, t, fill = "var(--sub1)", size = 11, anchor = "start", weight = 600) =>
   { const e = sv("text", { x, y, fill, "font-size": size, "text-anchor": anchor, "font-weight": weight, "font-family": "Segoe UI, system-ui, sans-serif", "letter-spacing": ".06em" }, s); e.textContent = t; return e; };
 
@@ -447,7 +510,7 @@ function filterDb(f, hp, hq, lp, lq) {                    // the HPF and LPF in 
   const g = (hp ? sec(f / hp, hq, 1) : 1) * (lp ? sec(f / lp, lq, 0) : 1);
   return 20 * Math.log10(Math.max(g, 1e-6));
 }
-function drawFilter(s, w, h, p, color, label) {           // p: {hc, hpk, lc, lpk, on}
+function drawFilter(s, w, h, p, color, label, q) {        // p: {hc, hpk, lc, lpk, on}; q: their IDs (handles)
   const x0 = 34, x1 = w - 8, y0 = 18, y1 = h - 18, dbTop = 18, dbBot = -42;
   const fx = f => x0 + (x1 - x0) * Math.log(f / 20) / Math.log(1000), dy = db => y0 + (y1 - y0) * (dbTop - clamp(db, dbBot, dbTop)) / (dbTop - dbBot);
   sv("rect", { x: x0, y: y0, width: x1 - x0, height: y1 - y0, fill: "var(--base)", rx: 4 }, s);
@@ -469,25 +532,42 @@ function drawFilter(s, w, h, p, color, label) {           // p: {hc, hpk, lc, lp
   }
   sv("path", { d: fill + `L${x1} ${y1}Z`, fill: color, opacity: .18 }, s);
   sv("path", { d, fill: "none", stroke: color, "stroke-width": 2.5, "stroke-linejoin": "round" }, s);
-  for (const [f, on] of [[hc, p.hc > 0], [lc, p.lc < 127]]) if (on) sv("circle", { cx: fx(f), cy: dy(0), r: 4, fill: "var(--crust)", stroke: color, "stroke-width": 2 }, s);
+  if (!q) { for (const [f, on] of [[hc, p.hc > 0], [lc, p.lc < 127]]) if (on) sv("circle", { cx: fx(f), cy: dy(0), r: 4, fill: "var(--crust)", stroke: color, "stroke-width": 2 }, s); return; }
+  const cx = c => x0 + (x1 - x0) * c / 127, cut = px => (px - x0) / (x1 - x0) * 127, pk = v => dy(0) - v / 127 * (y1 - y0) * 0.45;
+  hd(s, cx(p.hc), pk(p.hpk), color, { abs: cut, id: q.hc }, { id: q.hpk, k: -127 / ((y1 - y0) * 0.45) }, tipOf(["HP CUT", q.hc], ["PEAK", q.hpk]));
+  hd(s, cx(p.lc), pk(p.lpk), color, { abs: cut, id: q.lc }, { id: q.lpk, k: -127 / ((y1 - y0) * 0.45) }, tipOf(["LP CUT", q.lc], ["PEAK", q.lpk]));
 }
-function drawEnv(s, w, h, e, color) {                     // EG 2's ADSR and EG 1's DELAY / ATTACK / RELEASE
-  const x0 = 10, y0 = 22, y1 = h - 14, W = w - 20;
-  sv("rect", { x: x0, y: y0 - 8, width: W, height: y1 - y0 + 8, fill: "var(--base)", rx: 4 }, s);
-  const sc = W / 4.6, a = 0.05 + e.a / 127 * sc / 100 * 1.1, dd = 0.05 + e.d / 127, r = 0.05 + e.r / 127, hold = 0.9;
-  const tot = a + dd + hold + r, k = (W - 20) / tot, sy = y0 + (1 - e.s / 127) * (y1 - y0);
-  let x = x0 + 10;
-  const P = [[x, y1]]; x += a * k; P.push([x, y0]); x += dd * k; P.push([x, sy]); x += hold * k; P.push([x, sy]); x += r * k; P.push([x, y1]);
+function drawEnv(s, w, h, e, color, eg1) {               // EG 2's ADSR, or EG 1's DELAY / ATTACK / RELEASE; e: values + IDs
+  const x0 = 12, y0 = 30, y1 = h - 24, W = w - 24, slot = (W - 40) / 4.2;
+  sv("rect", { x: x0, y: y0 - 12, width: W, height: y1 - y0 + 12, fill: "var(--base)", rx: 6 }, s);
+  for (let i = 1; i < 4; i++) sv("line", { x1: x0, x2: x0 + W, y1: y0 + (y1 - y0) * i / 4, y2: y0 + (y1 - y0) * i / 4, stroke: "var(--s0)" }, s);
+  const seg = v => slot * (0.04 + 0.96 * v / 127), k = 127 / (slot * 0.96);
+  let x = x0 + 20, P;
+  if (eg1) {
+    P = [[x, y1]]; x += seg(e.dl); P.push([x, y1]); x += seg(e.at); P.push([x, y0]); x += slot * 0.7; P.push([x, y0]); x += seg(e.rl); P.push([x, y1]);
+  } else {
+    const sy = y0 + (1 - e.s / 127) * (y1 - y0);
+    P = [[x, y1]]; x += seg(e.a); P.push([x, y0]); x += seg(e.d); P.push([x, sy]); x += slot * 0.7; P.push([x, sy]); x += seg(e.r); P.push([x, y1]);
+  }
   const d = P.map((q, i) => `${i ? "L" : "M"}${q[0].toFixed(1)} ${q[1].toFixed(1)}`).join("");
   sv("path", { d: d + "Z", fill: color, opacity: .16 }, s);
-  sv("path", { d, fill: "none", stroke: color, "stroke-width": 2.5, "stroke-linejoin": "round" }, s);
-  ["A", "D", "S", "R"].forEach((n, i) => txt(s, (P[i][0] + P[i + 1][0]) / 2, y1 + 11, n, "var(--ov1)", 9, "middle"));
-  txt(s, x0 + 4, 11, "EG 2", color, 11);
-  if (e.eg1) {                                            // EG 1: a small trace above, DELAY then ATTACK then RELEASE
-    const ex = x0 + W * 0.62, ew = W * 0.36, t = 0.1 + e.dl / 127 + 0.1 + e.at / 127 + 0.3 + 0.1 + e.rl / 127, kk = ew / t;
-    let q = ex; const Q = [[q, 22]]; q += (0.1 + e.dl / 127) * kk; Q.push([q, 22]); q += (0.1 + e.at / 127) * kk; Q.push([q, 4]); q += 0.3 * kk; Q.push([q, 4]); q += (0.1 + e.rl / 127) * kk; Q.push([q, 22]);
-    sv("path", { d: Q.map((p2, i) => `${i ? "L" : "M"}${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`).join(""), fill: "none", stroke: "var(--k1)", "stroke-width": 1.6 }, s);
-    txt(s, ex - 4, 15, "EG 1", "var(--k1)", 9, "end");
+  sv("path", { d, fill: "none", stroke: color, "stroke-width": 3, "stroke-linejoin": "round" }, s);
+  sv("line", { x1: P[3][0], x2: P[3][0], y1: y0 - 8, y2: y1, stroke: "var(--s2)", "stroke-dasharray": "4 4" }, s);
+  txt(s, P[3][0] + 4, y0 - 1, "KEY UP", "var(--ov1)", 9, "start", 400);
+  (eg1 ? ["DELAY", "ATTACK", "", "RELEASE"] : ["A", "D", "S", "R"]).forEach((n, i) => {   // (a name where its segment has room)
+    if (P[i + 1][0] - P[i][0] >= n.length * 7) txt(s, (P[i][0] + P[i + 1][0]) / 2, y1 + 15, n, "var(--ov1)", 10, "middle");
+  });
+  txt(s, x0 + 4, 12, eg1 ? "EG 1  DELAY / ATTACK / RELEASE" : "EG 2  ADSR", color, 12);
+  txt(s, x0 + W - 4, 12, "drag the points · double-click: its default · shift: fine", "var(--ov1)", 10, "end", 400);
+  if (eg1) {
+    hd(s, P[1][0], P[1][1], color, { id: e.idl, k }, null, tipOf(["DELAY", e.idl]));
+    hd(s, P[2][0], P[2][1], color, { id: e.iat, k }, null, tipOf(["ATTACK", e.iat]));
+    hd(s, P[4][0], P[4][1], color, { id: e.irl, k }, null, tipOf(["RELEASE", e.irl]));
+  } else {
+    hd(s, P[1][0], P[1][1], color, { id: e.ia, k }, null, tipOf(["ATTACK", e.ia]));
+    hd(s, P[2][0], P[2][1], color, { id: e.id, k }, { id: e.is, k: -127 / (y1 - y0) }, tipOf(["DECAY", e.id], ["SUSTAIN", e.is]));
+    hd(s, (P[2][0] + P[3][0]) / 2, P[3][1], color, null, { id: e.is, abs: py => (1 - (py - y0) / (y1 - y0)) * 127 }, tipOf(["SUSTAIN", e.is]));
+    hd(s, P[4][0], P[4][1], color, { id: e.ir, k }, null, tipOf(["RELEASE", e.ir]));
   }
 }
 function euclid(steps, hits, rot) {
@@ -579,7 +659,7 @@ function renderNav() {
 function render() {
   renderNav();
   const m = $("main"); m.innerHTML = ""; ctls.clear(); redraws = [];
-  clearInterval(liveTimer);
+  clearInterval(liveTimer); stopScope();
   if (!info) { renderWelcome(m); return; }
   const p = allPages().find(x => x.key === page) || PAGES[0];
   const unit = p.lanes && lane ? "HARM" : p.tabs && tab ? "LINE" : p.unit;   // (the lane's colour)
@@ -591,6 +671,7 @@ function render() {
   if (p.special === "fx") { renderFx(m, p); return; }
   if (p.special === "slots") { renderSlots(m); return; }
   if (p.special === "outputs") { renderOutputs(m); return; }
+  if (p.special === "scope") { renderScope(m); return; }
   if (p.tabs) { renderMs(m, p); return; }
   if (p.lanes) { renderArp(m, p); return; }
   for (const g of p.groups) { const ids = groupIds(g); if (ids.length) m.append(grid(ids, 0, p.groups.length > 1 ? g : null)); }
@@ -608,10 +689,19 @@ function renderMs(m, p) {                                 // MS: CARRIER / LINE,
   tabsRow(m, p.tabs, tab, [UNIT.MS, UNIT.LINE], i => { tab = i; });
   const g = p.groups[tab], ids = groupIds(g), c = tab ? RGB.LINE : RGB.MS;
   const id = l => find(g, l, null);
-  const pics = el("div", "pics");
-  pics.append(pic(520, 150, (s, w, h) => drawFilter(s, w, h, { hc: V(id("HP CUT")), hpk: V(id("HP PEAK")), lc: V(id("LP CUT")), lpk: V(id("LP PEAK")), on: 1 }, c, "HPF + LPF")));
-  pics.append(pic(520, 150, (s, w, h) => drawEnv(s, w, h, { a: V(id("ATTACK")), d: V(id("DECAY")), s: V(id("SUSTAIN")), r: V(id("RELEASE")),
-    eg1: 1, dl: V(id("EG1 DLY")), at: V(id("EG1 ATK")), rl: V(id("EG1 REL")) }, c)));
+  const pics = el("div", "pics one"), q = { hc: id("HP CUT"), hpk: id("HP PEAK"), lc: id("LP CUT"), lpk: id("LP PEAK") };
+  pics.append(pic(900, 260, (s, w, h) => drawFilter(s, w, h, { hc: V(q.hc), hpk: V(q.hpk), lc: V(q.lc), lpk: V(q.lpk), on: 1 }, c, "HPF + LPF  (drag a point: across CUTOFF, up PEAK)", q)));
+  const e = { ia: id("ATTACK"), id: id("DECAY"), is: id("SUSTAIN"), ir: id("RELEASE"), idl: id("EG1 DLY"), iat: id("EG1 ATK"), irl: id("EG1 REL") };
+  const eb = pic(900, 240, (s, w, h) => drawEnv(s, w, h, { a: V(e.ia), d: V(e.id), s: V(e.is), r: V(e.ir), dl: V(e.idl), at: V(e.iat), rl: V(e.irl), ...e }, c, egView === 0));
+  const et = el("div", "tabs");                           // (EG 1 / EG 2: which the picture shows; the unit is not told)
+  ["EG 1", "EG 2"].forEach((n, i) => {
+    const b = el("button", i === egView ? "on" : "", n);
+    if (i === egView) b.style.background = c;
+    b.onclick = () => { egView = i; [...et.children].forEach((x, j) => { x.classList.toggle("on", j === i); x.style.background = j === i ? c : ""; }); changed(); };
+    et.append(b);
+  });
+  eb.prepend(et);
+  pics.append(eb);
   m.append(pics);
   MS_PAGES.forEach((nm, pg) => { const s = ids.filter(i => desc.get(i).page === pg); if (s.length) m.append(grid(s, 0, nm)); });
 }
@@ -647,7 +737,8 @@ function renderSlots(m) {
     pics.append(pic(520, 150, (s, w, h) => {
       const a = V(pid("ASSIGN")), place = T(pid("ASSIGN")) || (desc.get(pid("ASSIGN"))?.names[a] ?? ""), pp = V(pid("PRE/POST"));
       drawFilter(s, w, h, { hc: V(pid("HP CUT")), hpk: V(pid("HP PEAK")), lc: V(pid("LP CUT")), lpk: V(pid("LP PEAK")), on: a > 0 },
-        C[k], `SLOT ${k ? "B" : "A"}  ${place}${a >= 3 ? (pp ? "  POST" : "  PRE") : ""}`);
+        C[k], `SLOT ${k ? "B" : "A"}  ${place}${a >= 3 ? (pp ? "  POST" : "  PRE") : ""}`,
+        { hc: pid("HP CUT"), hpk: pid("HP PEAK"), lc: pid("LP CUT"), lpk: pid("LP PEAK") });
     }));
   }
   m.append(pics);
@@ -821,6 +912,149 @@ function renderAbout(m) {
 }
 
 /* ------------------------------------------------- ?demo: a unit from the firmware's replies --- */
+/* ---------------------------------------------------------------- the scope --- */
+// mesh-ui-spec.md §9.3 SCOPE: the SMK-37's USB audio as the computer gets it (Web Audio, no firmware part): a wave held
+// on a rising zero crossing, a spectrum, an X-Y (M up, S across); a pair in the stem layouts. Stopped off the page.
+let scope = null, scopeOn = false, scopeView = 0, scopePair = 0, scopeWin = 20, scopeDev = "";
+function stopScope() {
+  if (!scope) return;
+  cancelAnimationFrame(scope.raf);
+  scope.stream.getTracks().forEach(t => t.stop());
+  scope.ctx.close().catch(() => {});
+  scope = null;
+}
+function renderScope(m) {
+  const bar = el("div", "scope-bar"), dev = el("select"), go = el("button", null, "Start"), pair = el("select"), win = el("select");
+  dev.title = "the audio input: the SMK-37's USB audio";
+  const views = ["WAVE", "SPECTRUM", "X-Y"].map((n, i) => {
+    const b = el("button", i === scopeView ? "on" : "", n);
+    b.onclick = () => { scopeView = i; views.forEach((x, j) => x.classList.toggle("on", j === i)); };
+    return b;
+  });
+  [5, 10, 20, 50, 100].forEach(ms => { const o = el("option", null, `${ms} ms`); o.value = ms; o.selected = ms === scopeWin; win.append(o); });
+  win.title = "the time shown (WAVE, X-Y)";
+  win.onchange = () => { scopeWin = +win.value; };
+  const rd = el("span", "rd", "");
+  bar.append(dev, go, ...views, pair, win, rd);
+  const cv = el("canvas", "scope"), note = el("div", "note");
+  note.textContent = "The SMK-37's USB audio as this computer receives it. The browser asks once to use it (to a browser it is a " +
+    "microphone); nothing leaves the computer. If Ableton holds the SMK-37 through ASIO, Windows may not open it here: " +
+    "close Live, or pick another input. In a stem layout pick the pair, if Windows gives all the channels.";
+  m.append(bar, cv, note);
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { go.disabled = true; note.textContent = "This browser gives this page no audio input."; return; }
+  const list = async () => {
+    const ds = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audioinput");
+    dev.innerHTML = "";
+    let picked = false;
+    ds.forEach((d, i) => {
+      const o = el("option", null, d.label || `input ${i + 1}`); o.value = d.deviceId;
+      if (!picked && (d.deviceId === scopeDev || (!scopeDev && /smk|m-vave|mewcoder/i.test(d.label)))) o.selected = picked = true;
+      dev.append(o);
+    });
+  };
+  const pairs = n => {
+    pair.innerHTML = "";
+    for (let i = 0; i < Math.max(1, n >> 1); i++) { const o = el("option", null, n > 2 ? `PAIR ${i + 1} (ch ${2 * i + 1}-${2 * i + 2})` : "L / R"); o.value = i; o.selected = i === scopePair; pair.append(o); }
+    pair.disabled = n <= 2;
+  };
+  const route = () => {
+    if (!scope) return;
+    const { split, aL, aR, n } = scope, l = Math.min(2 * scopePair, n - 1);
+    split.disconnect();
+    split.connect(aL, l, 0); split.connect(aR, Math.min(l + 1, n - 1), 0);
+  };
+  pair.onchange = () => { scopePair = +pair.value; route(); };
+  const start = async () => {
+    stopScope();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: dev.value ? { exact: dev.value } : undefined,
+        channelCount: { ideal: 12 }, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      scopeDev = (stream.getAudioTracks()[0].getSettings().deviceId) || dev.value;
+      await list();
+      const n = stream.getAudioTracks()[0].getSettings().channelCount || 2;
+      const ctx = new AudioContext({ latencyHint: "interactive" }), src = ctx.createMediaStreamSource(stream);
+      const split = ctx.createChannelSplitter(n), aL = ctx.createAnalyser(), aR = ctx.createAnalyser(), mute = ctx.createGain();
+      for (const a of [aL, aR]) { a.fftSize = 16384; a.smoothingTimeConstant = 0.7; a.connect(mute); }
+      mute.gain.value = 0; mute.connect(ctx.destination);   // (pulls the analysers; silent)
+      src.connect(split);
+      if (scopePair >= Math.max(1, n >> 1)) scopePair = 0;
+      scope = { stream, ctx, split, aL, aR, n, raf: 0, tl: new Float32Array(16384), tr: new Float32Array(16384), fl: new Float32Array(8192), fr: new Float32Array(8192) };
+      pairs(n); route();
+      scopeOn = true; go.textContent = "Stop"; go.classList.add("on");
+      draw();
+    } catch (e) {
+      scopeOn = false; go.textContent = "Start"; go.classList.remove("on");
+      rd.textContent = "";
+      note.textContent = e && e.name === "NotAllowedError" ? "The browser was not allowed the audio input (the site's settings: microphone)." :
+        `The input did not open (${e && (e.message || e.name)}). If Ableton holds the SMK-37 through ASIO, close Live or pick another input.`;
+    }
+  };
+  go.onclick = () => { if (scope) { stopScope(); scopeOn = false; go.textContent = "Start"; go.classList.remove("on"); rd.textContent = ""; } else start(); };
+  dev.onchange = () => { scopeDev = dev.value; if (scope) start(); };
+  const cs = getComputedStyle(document.documentElement), col = v => cs.getPropertyValue(v).trim();
+  const CL = col("--k1"), CR = col("--k4"), CG = col("--s0"), CG2 = col("--s1"), CT = col("--ov1");
+  const db = x => x > 1e-6 ? (20 * Math.log10(x)).toFixed(1) : "-inf";
+  function draw() {
+    if (!scope) return;
+    scope.raf = requestAnimationFrame(draw);
+    const dpr = window.devicePixelRatio || 1, W = Math.round(cv.clientWidth * dpr), H = Math.round(cv.clientHeight * dpr);
+    if (!W || !H) return;
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    const g = cv.getContext("2d"), { aL, aR, tl, tr, fl, fr, ctx } = scope, sr = ctx.sampleRate;
+    g.clearRect(0, 0, W, H);
+    g.lineWidth = 1; g.font = `${11 * dpr}px Segoe UI, sans-serif`;
+    if (scopeView === 1) {                                 // SPECTRUM: 20 Hz .. 20 kHz, 0 .. -100 dB
+      aL.getFloatFrequencyData(fl); aR.getFloatFrequencyData(fr);
+      const fx = f => W * Math.log(f / 20) / Math.log(1000), y = d => H * clamp(-d, 0, 100) / 100;
+      g.fillStyle = CT;
+      for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) { g.strokeStyle = CG; g.beginPath(); g.moveTo(fx(f), 0); g.lineTo(fx(f), H); g.stroke(); g.fillText(f >= 1000 ? `${f / 1000}k` : `${f}`, fx(f) + 3 * dpr, H - 4 * dpr); }
+      for (const d of [-20, -40, -60, -80]) { g.strokeStyle = CG; g.beginPath(); g.moveTo(0, y(d)); g.lineTo(W, y(d)); g.stroke(); g.fillText(`${d} dB`, 4 * dpr, y(d) - 3 * dpr); }
+      for (const [F, c] of [[fr, CR], [fl, CL]]) {
+        g.strokeStyle = c; g.lineWidth = 1.6 * dpr; g.beginPath();
+        let first = true;
+        for (let px = 0; px < W; px += dpr) {
+          const f = 20 * Math.pow(1000, px / W), b = Math.min(F.length - 1, Math.round(f / (sr / 2) * F.length));
+          const yy = y(F[b]); if (first) { g.moveTo(px, yy); first = false; } else g.lineTo(px, yy);
+        }
+        g.stroke();
+      }
+    } else {
+      aL.getFloatTimeDomainData(tl); aR.getFloatTimeDomainData(tr);
+      const L = tl.length, N = Math.min(L - 2, Math.max(16, Math.round(scopeWin / 1000 * sr)));
+      let i0 = L - N;                                      // (the latest rising zero crossing that leaves N samples after it)
+      for (let i = L - N; i > 32; i--) {
+        const m1 = tl[i - 1] + tr[i - 1], m0 = tl[i] + tr[i];
+        if (m1 < 0 && m0 >= 0) { let lo = 0; for (let j = i - 32; j < i; j++) lo = Math.min(lo, tl[j] + tr[j]); if (lo < -0.01) { i0 = i; break; } }
+      }
+      let pl = 0, pr = 0;
+      for (let i = i0; i < i0 + N; i++) { pl = Math.max(pl, Math.abs(tl[i])); pr = Math.max(pr, Math.abs(tr[i])); }
+      rd.textContent = `L ${db(pl)} dB   R ${db(pr)} dB   ${scope.n} ch, ${sr / 1000} kHz`;
+      if (scopeView === 0) {                               // WAVE
+        for (let k = 1; k < 10; k++) { g.strokeStyle = k === 5 ? CG2 : CG; g.beginPath(); g.moveTo(W * k / 10, 0); g.lineTo(W * k / 10, H); g.stroke(); }
+        for (const v of [0.5, 0, -0.5]) { g.strokeStyle = v ? CG : CG2; g.beginPath(); g.moveTo(0, H / 2 - v * H / 2); g.lineTo(W, H / 2 - v * H / 2); g.stroke(); }
+        g.fillStyle = CT; g.fillText(`${scopeWin} ms`, W - 48 * dpr, H - 6 * dpr);
+        for (const [T, c] of [[tr, CR], [tl, CL]]) {
+          g.strokeStyle = c; g.lineWidth = 1.6 * dpr; g.beginPath();
+          for (let px = 0; px <= W; px += dpr) { const v = T[i0 + Math.min(N - 1, Math.floor(px / W * N))], yy = H / 2 - clamp(v, -1, 1) * H / 2 * 0.96; px ? g.lineTo(px, yy) : g.moveTo(px, yy); }
+          g.stroke();
+        }
+        g.fillStyle = CL; g.fillText("L", 8 * dpr, 16 * dpr); g.fillStyle = CR; g.fillText("R", 22 * dpr, 16 * dpr);
+      } else {                                             // X-Y: M up, S across
+        const cx = W / 2, cy = H / 2, r = Math.min(W, H) / 2 * 0.92;
+        g.strokeStyle = CG; g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.moveTo(cx - r, cy); g.lineTo(cx + r, cy); g.moveTo(cx, cy - r); g.lineTo(cx, cy + r);
+        const d = r * Math.SQRT1_2; g.moveTo(cx - d, cy - d); g.lineTo(cx + d, cy + d); g.moveTo(cx + d, cy - d); g.lineTo(cx - d, cy + d); g.stroke();
+        g.fillStyle = CT; g.fillText("M", cx + 4 * dpr, cy - r + 12 * dpr); g.fillText("S", cx + r - 12 * dpr, cy - 4 * dpr);
+        g.fillStyle = CL; g.fillText("L", cx - d - 12 * dpr, cy - d); g.fillStyle = CR; g.fillText("R", cx + d + 4 * dpr, cy - d);
+        g.fillStyle = CL; g.globalAlpha = 0.5;
+        for (let i = i0; i < i0 + N; i++) { const l = tl[i], rr = tr[i]; g.fillRect(cx + (rr - l) * Math.SQRT1_2 * r, cy - (l + rr) * Math.SQRT1_2 * r, 1.5 * dpr, 1.5 * dpr); }
+        g.globalAlpha = 1;
+      }
+    }
+  }
+  pairs(2);
+  list().then(() => { if (scopeOn) start(); });
+}
+
 async function demoDevice() {
   const vec = await (await fetch(new URL("../tests/mesh_proto_vectors.json", location.href))).json();
   const hx = s => s.split(" ").map(x => parseInt(x, 16));
