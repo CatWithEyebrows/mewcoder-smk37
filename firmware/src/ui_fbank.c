@@ -367,6 +367,9 @@ static void fb_draw(void)
         sig = sig * 31u + smk_fpos[i];             /* (the faders' places: the ticks, the arrows) */
     }
     sig = sig * 31u + smk_flive;
+#if SMK_MESH_BUILD
+    sig = sig * 31u + mesh_patch_base() + mesh_v[MID_ORDER];   /* (B, C: the open patch's name; A: the units' order) */
+#endif
     sig = sig * 31u + nb;                          /* (the bank count and the labels, which change with HARMONY: E,
                                                     * T1 PITCH / FEEDBK; not only the values) */
 #if SMK_UAC_IN_PROBE
@@ -398,7 +401,17 @@ static void fb_draw(void)
             cv_rect(x, 24, bw - 4, 36, on ? C_WHITE : TE_G1);
             cv_text(x + (bw - 4) / 2 - text_w(&FONT_L, l) / 2, 25, &FONT_L, l, on ? C_BLACK : TE_G3);
         }
-        cv_text(4, 63, &FONT_M, FB_NAME[FB_KIND(b)], C_WHITE);
+        {
+            int32_t x = cv_text(4, 63, &FONT_M, FB_NAME[FB_KIND(b)], C_WHITE);
+#if SMK_MESH_BUILD
+            if (b == 1u || b == 2u)                    /* (B, C: the open patch they set, CARRIER or LINE as PARA last
+                                                         * flipped; the owner, 2026-12-06) */
+                cv_text(x + 8, 63, &FONT_M, mesh_patch_base() ? "LINE" : "CARRIER",
+                        mesh_patch_base() ? RGB(170, 110, 240) : TE_G3);
+#else
+            (void)x;
+#endif
+        }
         for (i = 0; i < 4u; i++) {
             int32_t y = 86 + (int32_t)i * 38, w;
             char lab[10], v2[20];

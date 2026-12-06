@@ -721,6 +721,34 @@ int main(int argc, char **argv)
         mesh_set(MID_LHARM, 100), mesh_set(MID_LVOC, 100);
         idle(2);
     }
+    /* PERFORM follows the open patch (the owner, 2026-12-06): with the LINE open (PARA on the MS pages), K1 on HOME is
+     * the LINE's LPF CUTOFF, the CARRIER's untouched; fader bank B the same */
+    {
+        int16_t c0 = (int16_t)mesh_get(MID_LPCUT), l0;
+        tap(BT_PATCH);
+        pad_tap(2), pad_tap(2);                          /* (the MS lane: its pages) */
+        if (!mz.line)
+            tap(BT_PARA);                                /* (the LINE side) */
+        check(mz.scr == MZ_MS && mz.line, "MS pages, PARA: the LINE open");
+        tap(BT_PATCH);
+        idle(2);
+        l0 = (int16_t)mesh_get(MID_LINE + MID_LPCUT);
+        turn(0, -10);
+        check(mesh_get(MID_LINE + MID_LPCUT) < l0 && mesh_get(MID_LPCUT) == c0, "HOME, the LINE open: K1 PERFORM sets the LINE's CUTOFF, not the CARRIER's");
+        check(mz_knob_id(0) == MID_LINE + MID_LPCUT && mesh_fb_id(1, 0) == MID_LINE + MID_LPCUT, "the LINE open: K1 and bank B's fader 1 the LINE's");
+        idle(200);
+        shot("home-line-open");
+        fb_set(1);
+        idle(2);
+        shot("faderbank-B-line");
+        tap(BT_FB);
+        pad_tap(2), pad_tap(2);
+        tap(BT_PARA);                                    /* (back to the CARRIER) */
+        check(!mz.line, "PARA again: the CARRIER open");
+        tap(BT_PATCH);
+        mesh_set(MID_LINE + MID_LPCUT, l0);
+        idle(2);
+    }
     /* the kept pages (mesh-ui-spec.md 1a: restyled): ARP's two, a knob turned; GLOBAL's every page; PERFORM (lane 4,
      * a second tap); the layers held: GLOBE, NOTE REPEAT, SCALE */
     /* the ARP's pages (§12.3): every one with a chord held, K5-K8 turned; the styles' previews; GATE's pads; PLAYED */

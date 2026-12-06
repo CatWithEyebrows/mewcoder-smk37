@@ -99,6 +99,13 @@ static const char *mz_arp_label(uint32_t i, const char *own)
 }
 static const char *mz_klabel(uint32_t k, const char *own, uint32_t strip)   /* K5-K8's label on an FX / ARP page */
 {
+    if (!strip && k < 4u && mz.scr != MZ_MS && !mz.perf && mz.line && mesh_perf[k] < MID_MS_N) {   /* (PERFORM on the LINE:
+                                                         * the message says so; the strip a LINE bar, mz_strip_k) */
+        static char b[16];
+        str_cpy(b, "LN ", sizeof b);
+        str_cpy(b + 3, own, sizeof b - 3u);
+        return b;
+    }
     if (mz.scr == MZ_ARP && k >= 4u && !mz.perf)
         return mz_arp_label(mz_arp_ma(k), own);
     return mz.scr == MZ_FX && k >= 4u && !mz.perf ? MZ_FXL[strip & 1u][mz.fxp % MZ_FXP_N][k & 3u] : own;
@@ -211,13 +218,20 @@ static void mz_open_lane(uint32_t ln)
     }
 }
 
+/* PERFORM's knob k: an MS parameter of its assignment acts on the open patch, CARRIER or LINE as PARA last flipped (the
+ * owner, 2026-12-06: K1 CUTOFF on IN 1 routed to the LINE "did nothing": it was the CARRIER's), as MS PERFORM does */
+static uint32_t mesh_perf_id(uint32_t k)
+{
+    uint32_t id = mesh_perf[k & 3u];
+    return id < MID_MS_N ? id + mesh_patch_base() : id;
+}
 /* the knob IDs of the screen up: K1-K8 (0xFF none) */
 static uint32_t mz_knob_id(uint32_t k)
 {
     if (mz.perf)
         return mz_perf_ms[k & 7u] + (mz.line ? MID_LINE : 0u);
     if (k < 4u && mz.scr != MZ_MS)
-        return mesh_perf[k];
+        return mesh_perf_id(k);
     switch (mz.scr) {
     case MZ_HOME: return LANE_Q[mz.lane & 3u][k - 4u];
     case MZ_MS: return (mz.line ? MID_LINE : 0u) + (mz.msp % MID_PAGES_N) * 8u + k;
@@ -237,12 +251,12 @@ static void mesh_perf_knobs(void)
     for (k = 0; k < 4u; k++) {
         int32_t s = vp_knob(k);
         if (s) {
-            mesh_turn(mesh_perf[k], EN_K1 + k, s);
+            mesh_turn(mesh_perf_id(k), EN_K1 + k, s);
             mz.hot = (uint8_t)k, mz.hot_t = 40;
             {
                 char v[16];
-                mesh_text(mesh_perf[k], v, sizeof v);
-                ui_say(mesh_id(mesh_perf[k])->d.label, v);
+                mesh_text(mesh_perf_id(k), v, sizeof v);
+                ui_say(mesh_id(mesh_perf_id(k))->d.label, v);
             }
         }
     }
@@ -261,7 +275,7 @@ static void mesh_knobs(void)
             else if (mz.scr == MZ_SAVE && k >= 4u)
                 mz_save_knob(k, s);
             else if (mz.scr == MZ_SAVE)
-                mesh_turn(mesh_perf[k], EN_K1 + k, s);        /* (K1-K4: PERFORM, as every page) */
+                mesh_turn(mesh_perf_id(k), EN_K1 + k, s);        /* (K1-K4: PERFORM, as every page) */
             mz.hot = (uint8_t)k, mz.hot_t = 40;
         }
         enc_hold |= (1u << NE) - 1u;
@@ -839,6 +853,8 @@ static void mz_strip_k(uint32_t k)                      /* a knob of the Mesh's 
             mesh_text(id, v, sizeof v);
     }
     mz_cell(k, m ? mz_klabel(k, m->d.label, 1) : 0, v, mz.hot_t && mz.hot == k, m && mesh_live(id));
+    if (m && mesh_line(id) && mz.scr != MZ_MS)          /* (a knob on the LINE's patch off its pages: a bar in its colour) */
+        cv_rect(2 + (int32_t)(k & 3u) * 60, MZ_STRIP_Y + (int32_t)(k >> 2) * 26 + 21, 58, 3, MZ_LINE_C);
 }
 static void mz_strip(int32_t y)
 {
@@ -954,8 +970,9 @@ static void mz_home_paint(void)
         } else if (ln == LN_MS) {
             uint32_t li = mesh_line_in(), ch = li == 2u ? 1u : 0u, lv, pk;   /* (the input LINE takes: the menu's) */
             const char *cn = mz_pname[0][0] ? mz_pname[0] : "CARRIER";
-            x = cv_text(x, y, &FONT_S, cn, sel ? C_WHITE : TE_G3) + 6;
-            cv_text(x, y, &FONT_S, "+ LINE", sel ? C_WHITE : TE_G3);
+            x = cv_text(x, y, &FONT_S, cn, !mz.line ? C_WHITE : TE_G3) + 6;   /* (the open patch white, the LINE in
+                                                         * its colour: the one K1-K3 PERFORM and banks B, C act on) */
+            cv_text(x, y, &FONT_S, "+ LINE", mz.line ? MZ_LINE_C : TE_G3);
             mz_meter(y + 21, trk[VOC_TRK].peak, MID_LMS, c);
             mtr_update();
             lv = mtr_lv[ch], pk = mtr_pk[ch];
