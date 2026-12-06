@@ -917,6 +917,33 @@ int main(int argc, char **argv)
                 check(mesh_ch == MCH_OFF, "  .. not chained");
         }
         host_feed = 0;
+        /* the LINE filters an input (the owner, 2026-12-06: "cutoff does nothing, sweep is mainly volume"): IN 1 + 2
+         * to the LINE (track 2), PATH FILTER; the output with the LPF shut and open, the HPF open and shut */
+        {
+            static const struct { int16_t lp, hp; const char *n; } F[] = {{127, 0, "LPF open, HPF open"},
+                {0, 0, "LPF shut"}, {40, 0, "LPF 40"}, {127, 127, "HPF shut"}};
+            double r[4];
+            uint32_t f;
+            mesh_v[MID_VOCON] = mesh_v[MID_HARMON] = 0;
+            mz_units_apply();
+            voc_inl = voc_inr = VR_T2;
+            host_feed = 1;
+            mesh_set(MID_LINE + MID_PATH, 1), mesh_set(MID_LINE + MID_TYPE, 0);
+            mesh_set(MID_LINE + MID_LPPEAK, 0), mesh_set(MID_LINE + MID_HPPEAK, 0);
+            mesh_set(MID_LINE + MID_SWEEP, 0), mesh_set(MID_LINE + MID_LPMG, 0), mesh_set(MID_LINE + MID_HPMG, 0);
+            for (f = 0; f < 4u; f++) {
+                mesh_set(MID_LINE + MID_LPCUT, F[f].lp), mesh_set(MID_LINE + MID_HPCUT, F[f].hp);
+                idle(20);
+                host_e_clear();
+                idle(30);
+                r[f] = host_rms();
+                printf("mesh: LINE %-20s out rms %9.1f\n", F[f].n, r[f]);
+            }
+            check(r[1] < r[0] * 0.1 && r[2] < r[0] * 0.7, "LINE: the LPF closing takes the input down (shut: under -20 dB)");
+            check(r[3] < r[0] * 0.3, "LINE: the HPF closing takes the input down");
+            voc_inl = VR_VOX, voc_inr = VR_VOX;
+            host_feed = 0;
+        }
         /* the ARP on the HARM lane plays as keys (the owner, 2026-12-06): three pads' intervals hold the three voices;
          * every ARP note still gets a voice (a pad's gives way), and the pad has it back when the note ends */
         {
