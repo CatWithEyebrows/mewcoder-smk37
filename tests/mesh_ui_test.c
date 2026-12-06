@@ -1140,7 +1140,7 @@ static void outs_test(void)
         snprintf(t, sizeof t, "item 11: STUTTER held: DRY's pair replays its ring (%u of %u samples not the input), the master not", d, 8u * CTL);
         check(d > CTL && mc && tp.n == 3u && tp_ring[0], t);
     }
-    /* MAIN OUT: the 3.5 mm out plays the choice */
+    /* MAIN OUT: the headphones play the choice */
     mz_mute_set(LN_VOC, 1), idle(6);
     host_e_clear(), idle(10), r0 = host_rms();
     mesh_set(MID_MAIN, 1), idle(6);

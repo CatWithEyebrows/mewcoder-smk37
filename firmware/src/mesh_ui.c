@@ -1433,7 +1433,7 @@ static void mz_slot_pic(int32_t y, uint32_t k)
         cv_rect(xl - 3, yb - 2 - mesh_v[MSL_ID(k, MSL_LPPEAK)] / 32, 4, 2 + mesh_v[MSL_ID(k, MSL_LPPEAK)] / 32, C_WHITE);
 }
 /* OUTPUTS' picture (item 11): this start's USB LAYOUT, its three pairs as tiles (MAIN OUT's lit), each ring's length
- * (the pairs' with STEM PUNCH on, the master's on WET or the 3.5 mm out); STEREO: the mix alone */
+ * (the pairs' with STEM PUNCH on, the master's on the mix); STEREO: the mix alone */
 static void mz_out_pic(int32_t y)
 {
     static const char *const PN[4][3] = {{"MIX", "", ""}, {"WET", "DRY", "FX"}, {"WET", "DRY", "SYNTH"}, {"VOC", "HARM", "MS"}};

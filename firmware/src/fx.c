@@ -284,7 +284,7 @@ static uint8_t stem_feed;                /* this render: the host records the st
 static int32_t stem_syn[NPART][CTL], stem_drum[CTL];
 #if SMK_MESH_BUILD
 /* Mesh's outputs (ROADMAP item 11; hq-insert-build.md §7): the stem layouts WET / DRY / FX, WET / DRY / SYNTH and PER
- * UNIT (usb.c UL_ 1 .. 3, three stereo pairs) and MAIN OUT (the 3.5 mm out). The units write their parts in stereo, at
+ * UNIT (usb.c UL_ 1 .. 3, three stereo pairs) and MAIN OUT (the headphones). The units write their parts in stereo, at
  * their pans, into mstem while mo_cap (the host records the stems, or MAIN OUT is not WET): VOC the vocoded voice
  * (track 3 without the dry MS voice), HARM the harmoniser's track (1, with HARM on), LINE an input track through the
  * LINE's filters (PATH FILTER / MIX). mesh_outs (the tail) builds the pairs from them: WET = the mix after the master's
