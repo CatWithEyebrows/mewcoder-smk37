@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <signal.h>
 #include <math.h>
+#include <time.h>
 /* the registers: a sparse RAM, 4 KB pages on first touch */
 #define HOST_NPAGE 256u
 static struct { uint32_t base; uint8_t *p; } host_pg[HOST_NPAGE];
@@ -815,7 +816,7 @@ static void ed_test(void)
     }
     ed_vec_s("\n },\n \"set_lms_64\": ");
     printf("mesh: editor DESC: %u IDs, the largest reply %u packets (the queue holds %u)\n", ids, maxpk, SXQ);
-    check(ids == 2u * MID_MS_N + (MID_END - MID_GSWEEP) + MA_N && !nogroup && names_ok && cab_ok && maxpk < SXQ,
+    check(ids == 2u * MID_MS_N + (MID_END - MID_GSWEEP) + MA_N + (MID_HI_END - MID_HI0) && !nogroup && names_ok && cab_ok && maxpk < SXQ,
           "item 7: DESC: every Mesh ID described, each in a group, every name list whole, each reply fits the queue");
     /* GET / SET through mesh_set; the ARP on either lane */
     {
@@ -1015,6 +1016,223 @@ static void ed_test(void)
 }
 #endif
 
+#if SMK_MESH_BUILD
+/* ROADMAP items 8-9: the filter slots (mesh_slots.h) and the MS voice beside an external carrier. Run inside the units'
+ * test: a voice into AUDIO IN, both inputs VOICE > BOTH */
+static double sl_rms(uint32_t frames) { idle(6); host_e_clear(); idle(frames); return host_rms(); }
+static void sl_off(void)
+{
+    uint32_t i;
+    for (i = 0; i < MSL_N; i++)
+        mesh_v[MSL_ID(0, i)] = MESH_SL[i].d.def, mesh_v[MSL_ID(1, i)] = MESH_SL[i].d.def;
+    mesh_v[MID_SLOTA] = mesh_v[MID_SLOTB] = mesh_v[MID_GSWEEP] = mesh_v[MID_SWFOL] = 0;
+}
+static void sl_set(uint32_t k, int a, int post, int hc, int hpk, int lc, int lpk)
+{
+    mesh_v[MSL_ID(k, MSL_ASSIGN)] = (int16_t)a, mesh_v[MSL_ID(k, MSL_PREPOST)] = (int16_t)post;
+    mesh_v[MSL_ID(k, MSL_HPCUT)] = (int16_t)hc, mesh_v[MSL_ID(k, MSL_HPPEAK)] = (int16_t)hpk;
+    mesh_v[MSL_ID(k, MSL_LPCUT)] = (int16_t)lc, mesh_v[MSL_ID(k, MSL_LPPEAK)] = (int16_t)lpk;
+}
+static void sl_units(int v, int h)
+{
+    mesh_v[MID_VOCON] = (int16_t)v, mesh_v[MID_HARMON] = (int16_t)h, mesh_v[MID_CHAIN] = mesh_v[MID_ORDER] = 0;
+    mz_units_apply();
+    idle(10);
+    trk_note_on(&trk[VOC_TRK], 57u, 100u);              /* (a mode change lets track 3's voices go) */
+}
+static void slot_test(void)
+{
+    char t[200], nm[40];
+    double r0, r1, r2, r3, r4, r5;
+    int32_t lo, hi, c0;
+    uint32_t i, k;
+    int16_t hmix = hm_wd;
+    sl_off();
+    host_feed = 1;                                       /* (the voice in; the units' levels up, nothing muted) */
+    trk[VOC_TRK].p[P_LEVEL] = 100, trk[0].p[P_LEVEL] = 100;
+    mz_mute_set(LN_VOC, 0), mz_mute_set(LN_HARM, 0), mz_mute_set(LN_MS, 0);
+    /* the MS voice dry alone: VOC, HARM off, MS LEVEL up */
+    mesh_v[MID_LMS] = 100;
+    sl_units(0, 0);
+    r0 = sl_rms(20);
+    sl_set(0, MSA_MAIN, 0, 0, 0, 127, 0);
+    r1 = sl_rms(20);
+    snprintf(t, sizeof t, "slots: A on MAIN, both open: left out, the mix as it was (rms %.1f, %.1f)", r0, r1);
+    check(r0 > 1000.0 && fabs(r1 - r0) <= r0 * 0.03 && !msl[0].run, t);   /* (left out: the code path skips it; the rms
+                                                         * moves a little as the voice runs on) */
+    mesh_v[MSL_ID(0, MSL_LPCUT)] = 126;
+    r2 = sl_rms(20);
+    snprintf(t, sizeof t, "slots: A's LPF in, nearly open: the level the input's, within 3 dB (rms %.1f of %.1f)", r2, r0);
+    check(msl[0].run && r2 > r0 * 0.708 && r2 < r0 * 1.413, t);
+    mesh_v[MSL_ID(0, MSL_LPCUT)] = 20;
+    r3 = sl_rms(20);
+    sl_set(0, MSA_MAIN, 0, 100, 0, 127, 0);
+    r4 = sl_rms(20);
+    snprintf(t, sizeof t, "slots: LP CUT 20 rms %.1f, HP CUT 100 rms %.1f (of %.1f): each closes", r3, r4, r0);
+    check(r3 < r0 * 0.3 && r4 < r0 * 0.5, t);
+    sl_set(0, MSA_MAIN, 1, 0, 0, 20, 0);
+    r5 = sl_rms(20);
+    snprintf(t, sizeof t, "slots: MAIN POST closes the mix as PRE does with no FX (rms %.1f, %.1f)", r5, r3);
+    check(fabs(r5 - r3) < r3 * 0.05 + 2.0, t);
+    sl_set(0, MSA_MAIN, 0, 0, 0, 127, 0);
+    mesh_v[MID_SLOTA] = -60;
+    r1 = sl_rms(20);
+    mesh_v[MID_SLOTA] = 0;
+    snprintf(t, sizeof t, "slots: A's SWEEP down closes its LPF (rms %.1f of %.1f)", r1, r0);
+    check(r1 < r0 * 0.3, t);
+    for (i = 0; i < MZ_FXP_N - MZ_FXP_SL; i++) {        /* (the slot pages: contact sheets) */
+        mesh_go(MZ_FX);
+        mz.fxp = (uint8_t)(MZ_FXP_SL + i);
+        if (i == 0u)
+            sl_set(1, MSA_HARM, 1, 30, 40, 100, 90);
+        ui.force = 1;
+        idle(2);
+        snprintf(nm, sizeof nm, "fx-slots-%u", i);
+        shot(nm);
+        sane(nm);
+    }
+    sl_set(1, MSA_OFF, 0, 0, 0, 127, 0);
+    mesh_go(MZ_HOME);
+    /* the global SWEEP (§6a) and SWEEP FOLLOWS */
+    mesh_v[MID_GSWEEP] = -60;
+    k = msl_gsweep(MSA_MAIN) == -60 && msl_gsweep(MSA_CARR) == 0 && ms_gsweep(MID_LINE) == -60;
+    mesh_v[MID_SWFOL] = 2;
+    k &= msl_gsweep(MSA_MAIN) == 0 && ms_gsweep(MID_LINE) == -60;
+    mesh_v[MID_SWFOL] = 1;
+    k &= msl_gsweep(MSA_MAIN) == -60 && ms_gsweep(MID_LINE) == 0;
+    mesh_v[MID_SWFOL] = 0, mesh_v[MID_VOCON] = 1;
+    k &= VOC_AUDIO_ON ? msl_gsweep(MSA_INPUT) == 0 : 1;  /* (the voice into the vocoder: never swept) */
+    mesh_v[MID_VOCON] = 0;
+    k &= msl_gsweep(MSA_INPUT) == -60;
+    mesh_v[MID_GSWEEP] = 0;
+    check(k, "slots: the global SWEEP on MAIN, never on EXT CARR nor an INPUT feeding the vocoder; SWEEP FOLLOWS SLOTS / MS");
+    /* FOLLOW and the LFO move both cutoffs */
+    sl_set(0, MSA_MAIN, 0, 0, 0, 60, 0);
+    mesh_v[MSL_ID(0, MSL_FOLLOW)] = 63;
+    idle(15);
+    hi = msl[0].lc;
+    mesh_v[MSL_ID(0, MSL_FOLLOW)] = -64;
+    idle(15);
+    lo = msl[0].lc;
+    mesh_v[MSL_ID(0, MSL_FOLLOW)] = 0;
+    snprintf(t, sizeof t, "slots: FOLLOW +63 opens the LPF with the level (%d), -64 closes it (%d), around %d", hi, lo, 60 * 258);
+    check(hi > 60 * 258 + 2 * MS_OCT && lo < 60 * 258 - 2 * MS_OCT, t);
+    mesh_v[MSL_ID(0, MSL_LAMT)] = 63, mesh_v[MSL_ID(0, MSL_LRATE)] = 16;   /* (8 Hz) */
+    lo = 0x7FFFFFFF, hi = -0x7FFFFFFF;
+    for (i = 0; i < 40u; i++) {
+        host_ms(3);
+        lo = msl[0].lc < lo ? msl[0].lc : lo, hi = msl[0].lc > hi ? msl[0].lc : hi;
+    }
+    snprintf(t, sizeof t, "slots: the LFO at 8 Hz sweeps the LPF %d .. %d (4 octaves either way at full)", lo, hi);
+    check(hi - lo > 6 * MS_OCT, t);
+    mesh_v[MSL_ID(0, MSL_LSHAPE)] = 2;                  /* S/H: steps */
+    host_ms(200);
+    c0 = msl[0].sh;
+    host_ms(400);
+    check(msl[0].sh != c0, "slots: the LFO's S/H takes a new value each cycle");
+    sl_off();
+    /* PRE / POST on a mono place: the copy the sends hear */
+    {
+        int32_t b[CTL], o[CTL];
+        const int32_t *cp;
+        uint32_t same = 1, moved = 0;
+        sl_set(0, MSA_VOC, 0, 0, 0, 10, 0);
+        for (i = 0; i < CTL; i++)
+            b[i] = o[i] = (int32_t)(20000.0 * sin(i * 0.9));
+        cp = msl_mono(MSW_VOC, b, CTL);
+        for (i = 0; i < CTL; i++)
+            moved |= b[i] != o[i];
+        k = cp == 0 && moved;
+        mesh_v[MSL_ID(0, MSL_PREPOST)] = 1;
+        for (i = 0; i < CTL; i++)
+            b[i] = o[i];
+        cp = msl_mono(MSW_VOC, b, CTL);
+        for (i = 0; cp && i < CTL; i++)
+            same &= cp[i] == o[i];
+        check(k && cp && same, "slots: PRE filters what the sends hear; POST hands them the place unfiltered");
+        sl_off();
+    }
+    /* each place: the output with a slot's LPF shut against without */
+    {
+        static const struct { int v, h, a; const char *n; } P[] = {{1, 0, MSA_VOC, "VOC OUT"}, {0, 1, MSA_HARM, "HARM OUT"},
+                                                                 {1, 0, MSA_INPUT, "INPUT"}, {1, 0, MSA_CARR, "EXT CARR"}};
+        mesh_v[MID_LMS] = 0;
+        hm_wd = 127;                                     /* (HARM: the voices only, its dry share out) */
+        for (i = 0; i < 4u; i++) {
+            if (P[i].a == MSA_CARR)                     /* (IN 2 the external carrier: the same voice, the vocoder's) */
+                mesh_v[MID_INPAIR] = 0, voc_inl = VR_VOX, voc_inr = VR_CARR;
+            sl_units(P[i].v, P[i].h);
+            if (P[i].h)                                  /* (HARM: three voices held, as the pads hold them) */
+                hm_src = HM_SP, hm_note_on(55, HM_SP), hm_note_on(59, HM_SP), hm_note_on(62, HM_SP), hm_src = 0;
+            r0 = sl_rms(20);
+            sl_set(0, P[i].a, 0, 0, 0, 8, 0);
+            r1 = sl_rms(20);
+            snprintf(t, sizeof t, "slots: A on %s shuts it: rms %.1f -> %.1f", P[i].n, r0, r1);
+            check(r0 > 100.0 && r1 < r0 * 0.5 && ((msl_where >> P[i].a) & 1u), t);
+            if (P[i].h)
+                hm_src = HM_SP, hm_note_off(55, HM_SP), hm_note_off(59, HM_SP), hm_note_off(62, HM_SP), hm_src = 0;
+            sl_off();
+        }
+        /* item 9: the MS voice beside the external carrier (MS LEVEL up), heard and metered; MS LEVEL 0: not rendered */
+        {
+            int32_t mp = 0;
+            mesh_v[MID_LMS] = 100;
+            idle(10);
+            for (k = 0; k < 20u; k++) {
+                frame();
+                mp = msd.pk > mp ? msd.pk : mp;
+            }
+            r1 = sl_rms(20);
+            mesh_v[MID_LMS] = 0;
+            idle(10);
+            snprintf(t, sizeof t, "item 9: VOC on an external carrier, MS LEVEL up: the MS voice heard beside it (meter %d, rms %.1f vs %.1f)",
+                     mp, r1, r0);
+            check(mp > 1000 && r1 > r0 * 1.2, t);
+            for (k = 0; k < VOC_MAXN; k++)
+                mp = ms_dry[k] ? 1 : 0;
+            check(mp == 0, "item 9: MS LEVEL 0 with an external carrier: the MS voice not rendered");
+        }
+        mesh_v[MID_INPAIR] = 1, voc_inl = voc_inr = VR_VOX;
+        hm_wd = hmix;
+    }
+    /* item 9: the dry MS voice's own STG / REV SENDs (VOC's are VOC's) */
+    {
+        mesh_v[MID_LMS] = 100;
+        sl_units(0, 0);
+        trk[VOC_TRK].p[P_REV] = trk[VOC_TRK].p[P_DLY] = 0;
+        r0 = sl_rms(20);
+        mesh_v[MID_REVSEND] = 127;
+        r1 = sl_rms(20);
+        mesh_v[MID_REVSEND] = 0;
+        idle(60);
+        snprintf(t, sizeof t, "item 9: MS > REV adds the reverb to the dry MS voice (rms %.1f -> %.1f), track 3's own sends at 0",
+                 r0, r1);
+        check(r1 > r0 * 1.02, t);
+        mesh_v[MID_LMS] = 0;
+    }
+    /* the cost on the host (the unit: console timing's "slots"): a channel through both sections, a sample */
+    {
+        mslc_t c;
+        static int32_t x[CTL];
+        uint32_t b;
+        clock_t c1;
+        double ns;
+        sl_set(0, MSA_MAIN, 0, 20, 30, 90, 60);
+        msl_prep(0, MSA_MAIN, 20000, CTL, 0, &c);
+        c1 = clock();
+        for (b = 0; b < 20000u; b++) {
+            for (i = 0; i < CTL; i++)
+                x[i] = (int32_t)((b * 7919u + i * 104729u) & 0xFFFF) - 32768;
+            msl_ch(0, 0, &c, x, CTL);
+        }
+        ns = (double)(clock() - c1) * 1e9 / CLOCKS_PER_SEC / (20000.0 * CTL);
+        printf("mesh: slots: a channel through HPF + LPF: %.1f ns a sample on this PC (the MS voice's KORG-35: ~53 ns)\n", ns);
+        sl_off();
+    }
+    sl_units(0, 0);
+    host_feed = 0;
+}
+#endif
 int main(int argc, char **argv)
 {
     uint32_t i, j;
@@ -1243,7 +1461,7 @@ int main(int argc, char **argv)
     sane("kept pages");
     /* the FX pages (§11.3): each, K5-K8 turned; the STAGE in every mode, and a synced TIME past 1 s */
     tap(BT_FX);
-    for (i = 0; i < 4u; i++) {
+    for (i = 0; i < MZ_FXP_N; i++) {                   /* (every FX page: items 8-9 added SENDS 2, SLOTS, the slots') */
         snprintf(n, sizeof n, "fx-%u", i + 1u);
         shot(n);
         for (j = 4; j < 8u; j++) turn(j, 2);
@@ -1269,9 +1487,13 @@ int main(int argc, char **argv)
     {   /* (the pages' turns and the test's settings back to the defaults: the units' levels below as before) */
         static const uint8_t R[] = {MID_SMODE, MID_STIME, MID_SLOW, MID_SHIGH, MID_SLIM, MID_SRATE, MID_RRET, MID_HREV,
                                     MID_DFDBK, MID_DMIX, MID_RSIZE, MID_RDAMP, MID_FXSEND, MID_REVSEND,
-                                    MID_LINE + MID_FXSEND, MID_LINE + MID_REVSEND};
+                                    MID_LINE + MID_FXSEND, MID_LINE + MID_REVSEND, MID_SVOC, MID_SMS};   /* (item 9:
+                                    * VOC's sends are track 3's, the CARRIER's the dry MS voice's) */
         for (i = 0; i < sizeof R; i++)
             mesh_set(R[i], mesh_id(R[i])->d.def);
+        for (i = 0; i < MSL_N; i++)                     /* (the slots' pages turned: back, item 8) */
+            mesh_set(MSL_ID(0, i), MESH_SL[i].d.def), mesh_set(MSL_ID(1, i), MESH_SL[i].d.def);
+        mesh_set(MID_SWFOL, 0), mesh_set(MID_SLOTA, 0), mesh_set(MID_SLOTB, 0), mesh_set(MID_GSWEEP, 0);
         idle(2);
     }
 #endif
@@ -1383,6 +1605,12 @@ int main(int argc, char **argv)
             ok3 = mprj_ok(), c = mprj.mv[MID_LMS];
             check(ok1 && ok2 && ok3 && a == 0 && b == 90 && c == 77 && mprj.rsv == MPRJ_REV,
                   "item 14: an older project: VOC on, MS 0 (no dry voice added); VOC off, MS at VOC's level; a new one kept");
+            mprj.rsv = 1, mprj.mv[MSL_ID(0, MSL_LPCUT)] = 0, mprj.mv[MSL_ID(1, MSL_LPCUT)] = 0, mprj.mv[MSL_ID(0, MSL_LRATE)] = 0;
+            mprj.sum = mst_sum(&mprj, sizeof mprj);
+            ok1 = mprj_ok();
+            check(ok1 && mprj.mv[MSL_ID(0, MSL_LPCUT)] == 127 && mprj.mv[MSL_ID(1, MSL_LPCUT)] == 127 &&
+                  mprj.mv[MSL_ID(0, MSL_LRATE)] == 12 && mprj.rsv == MPRJ_REV,
+                  "item 8: a project from before the slots: their settings at the defaults (LP CUT open), not 0");
         }
         /* item 15: bank F, each input's level under its TRIM as the voice comes in */
         fb_set(5);
@@ -1581,6 +1809,7 @@ int main(int argc, char **argv)
             hm_src = 0;
             trk[0].nheld = 0;
         }
+        slot_test();                                     /* (items 8-9: the filter slots, the MS voice beside an external carrier) */
         mesh_v[MID_VOCON] = mesh_v[MID_HARMON] = 0;
         mz_units_apply();
         idle(20);

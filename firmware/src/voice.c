@@ -1083,7 +1083,8 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
 #if SMK_UAC_IN_PROBE
     uint32_t vst = 0u, vsaw, vext;
 #if SMK_MESH_BUILD
-    uint32_t vms = t == &trk[VOC_TRK];                  /* (Mesh: track 3 is the MS voice, VOC on or off) */
+    uint32_t vms = t == &trk[VOC_TRK], msx = 0;         /* (Mesh: track 3 is the MS voice, VOC on or off; msx: item 9, the
+                                                         * MS voice rendered beside an external carrier, MS LEVEL up) */
 #endif
     if (t == &trk[VOC_TRK]) {                           /* the audio track: its state */
         uint32_t was = voc_cur;
@@ -1104,6 +1105,15 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
     }
     vsaw = vst == 1u + VM_SAW;
     vext = vsaw && VOC_EXT_CARR;
+#if SMK_MESH_BUILD
+    if (vms && vext) {                                  /* (item 9: the additional MS path, hq §11.5 "Later": with an
+                                                         * external carrier the MS voice plays into its own buffer, MS
+                                                         * LEVEL's, while that is up; silent and not rendered while not) */
+        msx = ms_drylv() || msd.glv;
+        for (i = 0; i < n && i < VOC_MAXN; i++)
+            ms_dry[i] = 0;
+    }
+#endif
 #ifdef SMK_HARM
     if (t == &trk[0]) {
         if (hm_on) {                                    /* HARMONY: the harmoniser is T1's engine (smk_harm.h) */
@@ -1246,9 +1256,16 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
         else
 #endif
         if (vsaw) {
-            if (vext)
+            if (vext) {
                 voc_xheld |= v->gate;                   /* (the external carrier: the notes only gate it) */
-            else if (VOC_PAIR || (voc_dbg & 4u))      /* (SETUP > CARRIER: two saws) */
+#if SMK_MESH_BUILD
+                if (msx && n <= VOC_MAXN) {             /* (item 9: and play the MS voice beside it) */
+                    TIM_VOC_T(te);
+                    ms_render(t, v, ms_dry, n, &m);
+                    TIM_ADD(TS_E1 + (uint32_t)(t - trk) % NPART, TIM_NOW() - te);
+                }
+#endif
+            } else if (VOC_PAIR || (voc_dbg & 4u))      /* (SETUP > CARRIER: two saws) */
                 voc_saw2(v, out, n, &m);                /* (HQ+: two saws) */
             else
                 voc_saw(v, out, n, &m);                 /* the SAW carrier */
@@ -1270,14 +1287,20 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
     if (vms)                                            /* MS LEVEL's dry voice, before the vocoder; VOC off: the voice
                                                          * is only that (track 3's LEVEL is the vocoded voice's) */
         for (i = 0; i < n && i < VOC_MAXN; i++) {
-            ms_dry[i] = vext ? 0 : out[i];
+            if (!vext)
+                ms_dry[i] = out[i];                     /* (an external carrier: ms_dry is the MS voice's own, above) */
             if (!vst)
                 out[i] = 0;
         }
 #endif
 #if SMK_UAC_IN_PROBE
-    if (vext)
+    if (vext) {
         voc_ext_carrier(out, n);                        /* IN L / IN R = CARRIER: the channel, gated */
+#if SMK_MESH_BUILD
+        if (msl_where & (1u << MSW_CARR))
+            msl_carrier(out, n);                        /* (a filter slot on EXT CARR: before the vocoder) */
+#endif
+    }
     if (vst) {                                          /* VOCODER: the carrier vocoded (silence without notes: the
                                                          * chain runs on) */
         TIM_VOC_T(tv);

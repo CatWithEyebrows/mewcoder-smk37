@@ -153,6 +153,20 @@ static struct { int32_t glv, pk, vpk, mute; } msd __attribute__((section(".pool"
                                           * peaks; HOME's MS lane MUTE: the glide to nothing, item 4) */
 static int32_t ms_drylv(void);           /* (ms_voice.c: MS LEVEL, 0..127) */
 static void ms_pins(void);
+/* the filter slots (mesh_slots.h, ROADMAP item 8): msl_where bit a (MSA_*) while a slot is on place a (ms_pins, every
+ * block), so the places' hooks cost a test while none is */
+static uint8_t msl_where;
+static int32_t ms_send(uint32_t rev);    /* (ms_voice.c, item 9: the dry MS voice's STG / REV SEND, 0..127) */
+static void msl_carrier(int32_t *x, uint32_t n);
+static void msl_input(uint32_t n);
+static const int32_t *msl_mono(uint32_t a, int32_t *x, uint32_t n);
+static const int32_t *msl_stereo(uint32_t a, int32_t *l, int32_t *r, uint32_t n, int q15);
+static void msl_main(int post, int32_t *l, int32_t *r, int32_t *sd, uint32_t n);
+#define MSW_CARR 1u                      /* (msl_where's bits: 1 << MSA_*, mesh_id.h) */
+#define MSW_INPUT 2u
+#define MSW_VOC 3u
+#define MSW_HARM 4u
+#define MSW_MAIN 5u
 #endif
 #define UIN_DST 1                        /* (usb.c: the destinations are here) */
 /* SETUP > TRIM L / TRIM R (2026-11-11, the owner: "the input levels is the key"; the voice came in at -4 dBFS peaks):

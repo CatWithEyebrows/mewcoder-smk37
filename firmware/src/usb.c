@@ -2300,6 +2300,8 @@ static void uin_block(uint32_t n)                       /* fx.c mix_block: the i
 #if SMK_MESH_BUILD
     if (!uin_ran)                                       /* (no input played: nothing to fade, the gains at their aims) */
         uin_rg[0] = uin_rgt[0], uin_rg[1] = uin_rgt[1];
+    if (msl_where & (1u << MSW_INPUT))
+        msl_input(n);                                   /* (a filter slot on INPUT: each routed input, before the units) */
     if (uin_rt_l == UD_VOX || uin_rt_r == UD_VOX)
         mesh_vox(n);                                    /* (VOICE > BOTH: to the unit heading the chain, ms_voice.c) */
 #endif

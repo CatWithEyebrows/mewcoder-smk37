@@ -25,7 +25,7 @@ enum { MPG_CARRIER, MPG_LINE, MPG_HOME, MPG_LEVELS, MPG_VOC, MPG_HARM, MPG_INPUT
        MPG_PERFORM, MPG_CHORD, MPG_SLOTS, MPG_ARP, MPG_N };
 static const char *const MP_GROUP_NAME[MPG_N] = {"CARRIER", "LINE", "HOME", "LEVELS", "VOC", "HARM", "INPUT", "SENDS",
                                                  "FX", "STAGE", "PERFORM", "CHORD", "SLOTS", "ARP"};
-static const uint8_t MP_GROUP_GL[MID_END - MID_GSWEEP] = {
+static const uint8_t MP_GROUP_GL[MID_GL_END - MID_GSWEEP] = {
     MPG_HOME,                                             /* GSWEEP */
     MPG_LEVELS, MPG_LEVELS, MPG_LEVELS, MPG_LEVELS,       /* LVOC LHARM LMS LLINE */
     MPG_VOC, MPG_VOC, MPG_VOC, MPG_VOC,                   /* VBYP VBRG VADD VFX */
@@ -45,22 +45,32 @@ static const uint8_t MP_GROUP_GL[MID_END - MID_GSWEEP] = {
     MPG_STAGE, MPG_STAGE,                                 /* SLIM SRATE */
     MPG_FX, MPG_HARM,                                     /* RRET HREV */
 };
-_Static_assert(sizeof MP_GROUP_GL == MID_END - MID_GSWEEP, "MP_GROUP_GL: one group an ID (mesh_id.h MESH_GL)");
+_Static_assert(sizeof MP_GROUP_GL == MID_GL_END - MID_GSWEEP, "MP_GROUP_GL: one group an ID (mesh_id.h MESH_GL)");
 
 static uint32_t mp_group(uint32_t id)
 {
     if (id < MID_LINE + MID_MS_N)
         return id >= MID_LINE ? MPG_LINE : MPG_CARRIER;
-    if (id >= MID_ARP)
+    if (id >= MID_ARP && id < MID_ARP + MA_N)
         return MPG_ARP;
-    return MP_GROUP_GL[(id - MID_GSWEEP) % (MID_END - MID_GSWEEP)];
+    if (id >= MID_SLA0 && id < MID_END)                   /* the filter slots (item 8): A, B, SWEEP FOLLOWS */
+        return MPG_SLOTS;
+    if (id >= MID_HI0)
+        return MPG_SLOTS;
+    return MP_GROUP_GL[(id - MID_GSWEEP) % (MID_GL_END - MID_GSWEEP)];
 }
 static uint32_t mp_page(uint32_t id)                      /* MS: its section (VOICE .. PATH / ESP, 7: SWEEP); ARP: 4 a page */
 {
     if (id < MID_LINE + MID_MS_N)
         return (id & 0x3Fu) / 8u;
-    if (id >= MID_ARP)
+    if (id >= MID_ARP && id < MID_ARP + MA_N)
         return (id - MID_ARP) / 4u;
+    if (id >= MID_SLA0 && id < MID_END)                   /* SLOTS: 0 slot A, 1 slot B, 2 the rest (SWEEP FOLLOWS) */
+        return 0;
+    if (id >= MID_SLB0 && id < MID_SLB0 + MSL_N)
+        return 1;
+    if (id >= MID_HI0)
+        return 2;
     return 0;
 }
 

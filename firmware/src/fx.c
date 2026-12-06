@@ -1104,6 +1104,13 @@ static void hm_insert(uint32_t k, const int32_t *x, uint32_t n, mixacc_t *mx, in
             return;
         }
     }
+#if SMK_MESH_BUILD
+    const int32_t *hs = 0;                              /* (a filter slot on HARM OUT: the voices before the blend, PRE in
+                                                         * place; POST: the unfiltered pair the sends hear, left then right
+                                                         * VOC_MAXN on) */
+    if (k == HL_VOICE && (msl_where & (1u << MSW_HARM)))
+        hs = msl_stereo(MSW_HARM, wl, wr, n, 1);
+#endif
     for (i = 0; i < n; i++) {
         int32_t lv = pg->l0 + pg->dl * (int32_t)i, g = pg->ga + (((pg->gb - pg->ga) * (int32_t)i) >> CTL_LOG2);
         int32_t wq = sg0 + (((sg - sg0) * (int32_t)i) >> 5);   /* (§13o: the harmony's share, ramped) */
@@ -1134,6 +1141,10 @@ static void hm_insert(uint32_t k, const int32_t *x, uint32_t n, mixacc_t *mx, in
         if (st)
             st[i] = m;                                  /* its stem: the dry and the voices, mono (punched) */
         xs = clamp(m, -xmax, xmax);
+#if SMK_MESH_BUILD
+        if (hs)                                         /* (HARM OUT POST: the sends hear the voices unfiltered) */
+            xs = clamp(xd + ((hm_sc(VOC_VS(hs[i]), gw) + hm_sc(VOC_VS(hs[VOC_MAXN + i]), gw)) >> 1), -xmax, xmax);
+#endif
         if (c)
             mx->sc[i] += mulq15(xs, c);
         if (d)
@@ -1339,14 +1350,20 @@ static void mix_part_run(track_t *t, uint32_t n, mixacc_t *mx, int32_t *b)
         }
 #endif
 #if SMK_MESH_BUILD
-        const int32_t *md = 0;                          /* track 3: MS LEVEL's dry voice (smk_vocoder.h ms_dry) */
-        int32_t ml0 = 0, mdl = 0, mpk = 0, vpk = 0;
+        const int32_t *md = 0, *bs = 0;                 /* track 3: MS LEVEL's dry voice (smk_vocoder.h ms_dry); a slot on
+                                                         * VOC OUT POST: what the sends hear */
+        int32_t ml0 = 0, mdl = 0, mpk = 0, vpk = 0, yd = 0, yr = 0, ymax = 0;
         if (t == &trk[VOC_TRK]) {
             ml0 = msd.glv;
             msd.glv = mix_glide(ml0, msd.mute ? 0 : LEVEL_Q12[clamp(ms_drylv(), 0, 127)]);   /* (MS's MUTE: VOC's is the
                                                          * track's, below, on the vocoded voice only) */
             mdl = (msd.glv - ml0) >> CTL_LOG2;
             md = ms_dry;
+            yd = send_thr(ms_send(0) * 258, thr_dly), yr = send_thr(ms_send(1) * 258, thr_rev);   /* (item 9: the dry
+                                                         * voice's own sends, MS > STG / MS > REV) */
+            ymax = 0x7FFFFFFF / ((yd > yr ? yd : yr) | 1);
+            if (msl_where & (1u << MSW_VOC))
+                bs = msl_mono(MSW_VOC, b, n);           /* (a filter slot on VOC OUT: the vocoded voice, before LEVEL) */
         }
 #endif
         for (i = 0; i < n; i++) {
@@ -1372,6 +1389,27 @@ static void mix_part_run(track_t *t, uint32_t n, mixacc_t *mx, int32_t *b)
                 mesh_ctap(i, x);
                 x = 0;
             }
+            if (md) {                                   /* (track 3's sends before the punch: the vocoded voice at VOC's,
+                                                         * the slot's POST copy if it has one; the dry voice at its own) */
+                int32_t xv = x;
+                if (bs) {
+                    xv = MULQ12R(bs[i], lv, 2);
+                    if (g <= 4095)                  /* (g is Q12 here when it was under 32767) */
+                        xv = MULQ12R(xv, g, 4);
+                    if (mesh_ch == MCH_VH)
+                        xv = 0;
+                }
+                xs = clamp(xv, -xmax, xmax);
+                if (d)
+                    mx->sd[i] += mulq15(xs, d);
+                if (r)
+                    mx->sr[i] += mulq15(xs, r);
+                xs = clamp(y, -ymax, ymax);
+                if (yd)
+                    mx->sd[i] += mulq15(xs, yd);
+                if (yr)
+                    mx->sr[i] += mulq15(xs, yr);
+            }
             x += y;                                     /* (the dry MS voice: the mix, never the harmoniser) */
 #endif
 #if BOARD_SMK37
@@ -1386,10 +1424,16 @@ static void mix_part_run(track_t *t, uint32_t n, mixacc_t *mx, int32_t *b)
                 pk = a;
             if (c)
                 mx->sc[i] += mulq15(xs, c);
+#if SMK_MESH_BUILD
+            if (!md) {                                  /* (track 3's: above) */
+#endif
             if (d)
                 mx->sd[i] += mulq15(xs, d);
             if (r)
                 mx->sr[i] += mulq15(xs, r);
+#if SMK_MESH_BUILD
+            }
+#endif
             gl = gl0 + ((dgl * (int32_t)i) >> CTL_LOG2), gr = gr0 + ((dgr * (int32_t)i) >> CTL_LOG2);   /* (2.7) */
             mx->l[i] += (x * (gl >> 4) + 128) >> 8;     /* (x may pass 2^19: PAN's Q12 to Q8, exact at rest: 64 a step;
                                                          * #4: x >> 4 floored the part to 16 LSB) */
@@ -2514,11 +2558,20 @@ static RAMHOT void mix_tail(int32_t *out, uint32_t n)
     TIM_VOC_T(tt);                                      /* (the console's timing: on either core, its own clock) */
 #endif
     punch_freeze_feed(acc[0].sr, mix_l, mix_r, n);     /* punch-in FREEZE: the whole dry mix into the held reverb */
+#if SMK_MESH_BUILD
+    if (msl_where & (1u << MSW_MAIN))                   /* (a filter slot on MAIN PRE: the dry mix and the STAGE's send;
+                                                         * in the flash, out of .ram_hot) */
+        TAIL_FAR(msl_main)(0, mix_l, mix_r, acc[0].sd, n);
+#endif
     fx_buses(acc[0].sc, acc[0].sd, acc[0].sr, wet_l, wet_r, n);
     for (i = 0; i < n; i++) {
         mix_l[i] += wet_l[i];
         mix_r[i] += wet_r[i];
     }
+#if SMK_MESH_BUILD
+    if (msl_where & (1u << MSW_MAIN))                   /* (MAIN POST: everything, the returns too) */
+        TAIL_FAR(msl_main)(1, mix_l, mix_r, 0, n);
+#endif
 #if MIX_PIPE
     TIM_LAP(TS_FX, tt);
 #else

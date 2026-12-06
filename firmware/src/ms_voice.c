@@ -32,6 +32,7 @@ static uint8_t ms_ok;                       /* (ms_init has run: the states are 
 static int32_t ms_drive = 134218;          /* a VCO at full into the filter: 8 mV, Q24 (TUNE) */
 #define MS_K24_58 289262                    /* 1 / 58, Q24: a filter's output back to the chip's level (HPF -> LPF) */
 
+static void msl_init(void);
 static void ms_init(void)
 {
     memset(ms_vs, 0, sizeof ms_vs);
@@ -39,6 +40,7 @@ static void ms_init(void)
     ms_mgph[0] = ms_mgph[1] = ms_mgph[2] = 0;
     for (uint32_t i = 0; i < NVOICE; i++)
         ms_vs[i].nz = (int32_t)(0x2545F491u + i * 0x9E3779B9u);
+    msl_init();
     ms_ok = 1;
 }
 
@@ -86,7 +88,11 @@ static void ms_pins(void)
     stg.mode = (uint8_t)mesh_v[MID_SMODE], stg.time = (uint8_t)mesh_v[MID_STIME];   /* the FX STAGE (fx.c mesh_stage.h) */
     stg.low = (int8_t)mesh_v[MID_SLOW], stg.high = (int8_t)mesh_v[MID_SHIGH];
     stg.lim = (uint8_t)mesh_v[MID_SLIM], stg.rate = (uint8_t)mesh_v[MID_SRATE], stg.rret = (uint8_t)mesh_v[MID_RRET];
+    msl_where = (uint8_t)(ms_ok ? (1u << clamp(mesh_v[MID_SLA0 + MSL_ASSIGN], 0, MSA_N - 1)) |
+                                  (1u << clamp(mesh_v[MID_SLB0 + MSL_ASSIGN], 0, MSA_N - 1)) : 0u) & (uint8_t)~1u;   /* (the
+                                                         * slots' places; bit 0, OFF, never a place) */
 }
+static int32_t ms_send(uint32_t rev) { return mesh_v[rev ? MID_REVSEND : MID_FXSEND]; }   /* (the CARRIER's own) */
 static int32_t ms_drylv(void) { return mesh_v[MID_LMS]; }   /* bank A's MS: the dry MS voice (fx.c, track 3's mix) */
 static void ms_block(void)
 {
@@ -165,6 +171,8 @@ static void mesh_chain(uint32_t n)
 static int32_t ms_gsweep(uint32_t base)
 {
     if (base == 0u && mesh_v[MID_VOCON] && VOC_AUDIO_ON)
+        return 0;
+    if (mesh_v[MID_SWFOL] == 1)                         /* (SWEEP FOLLOWS SLOTS: the slots only) */
         return 0;
     return mesh_v[MID_GSWEEP];
 }
@@ -303,3 +311,5 @@ static void ms_line(uint32_t k, int32_t *out, uint32_t n)
         out[i] = (int32_t)(((int64_t)y * go) >> 15);
     }
 }
+
+#include "mesh_slots.h"                                 /* the filter slots (ROADMAP item 8) */

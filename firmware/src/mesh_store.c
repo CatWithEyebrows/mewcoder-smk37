@@ -53,7 +53,8 @@ typedef struct {                                       /* a build 1 / 2 project 
     uint32_t sum;
 } mesh_proj1_t;
 #define MPRJ_OLD ((uint32_t)sizeof(mesh_proj1_t))
-#define MPRJ_REV 1u                                    /* mesh_proj_t.rsv: 1 = item 14's MS LEVEL (mprj_ok converts 0) */
+#define MPRJ_REV 2u                                    /* mesh_proj_t.rsv: 1 = item 14's MS LEVEL (mprj_ok converts 0);
+                                                         * 2 = item 8's slots, SWEEP FOLLOWS (before: 0s, defaults now) */
 _Static_assert(sizeof(mesh_set_t) <= ST_PAYLOAD_MAX && sizeof(mesh_proj_t) <= ST_PAYLOAD_MAX, "Mesh: one sector each");
 
 static mesh_set_t mset __attribute__((section(".pool")));
@@ -176,6 +177,14 @@ static int mprj_ok(void)
                                                          * voice off beside the vocoder; VOC off, the voice it was, at VOC's
                                                          * level. LINE's 100 is track 2's LEVEL as it was) */
         mprj.mv[MID_LMS] = mprj.mv[MID_VOCON] ? 0 : mprj.mv[MID_LVOC];
+        mprj.rsv = 1u;
+    }
+    if (ok && mprj.rsv < 2u) {                         /* (before item 8 the slots' IDs were nothing, saved as 0: LP CUT 0
+                                                         * would shut a slot once placed) */
+        uint32_t i;
+        for (i = 0; i < MSL_N; i++)
+            mprj.mv[MSL_ID(0, i)] = MESH_SL[i].d.def, mprj.mv[MSL_ID(1, i)] = MESH_SL[i].d.def;
+        mprj.mv[MID_SWFOL] = 0;
         mprj.rsv = MPRJ_REV;
         mprj.sum = mst_sum(&mprj, sizeof mprj);
     }

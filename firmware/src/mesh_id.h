@@ -63,10 +63,26 @@ enum {
     MID_SMODE, MID_STIME, MID_SLOW, MID_SHIGH,             /* the FX STAGE (§11, build 3; FEEDBACK MID_DFDBK, RETURN */
     MID_SLIM, MID_SRATE,                                   /*   MID_DMIX: mesh_stage.h) */
     MID_RRET, MID_HREV,                                    /* the reverb's RETURN, HARM > REV */
-    MID_END
+    MID_GL_END,                                            /* (MESH_GL's end) */
+    MID_SLA0 = MID_GL_END,                                 /* slot A's MSL_* (build 4, item 8: 0xB5 .. 0xBF) */
+    MID_END = MID_SLA0 + 11
 };
+/* a filter slot's settings (mesh-ui-spec.md §6a, §7 SLOTS; hq-insert-build.md §4b), one table for both slots as the
+ * MS patch's for CARRIER / LINE: slot A at MID_SLA0, slot B at MID_SLB0. FOLLOW and the LFO each move both cutoffs
+ * (the MS-20's T.EXT); the ESP as a source waits for the ESP */
+enum { MSL_ASSIGN, MSL_PREPOST, MSL_HPCUT, MSL_HPPEAK, MSL_LPCUT, MSL_LPPEAK, MSL_FOLLOW, MSL_FTIME, MSL_LRATE,
+       MSL_LSHAPE, MSL_LAMT, MSL_N };
+enum { MSA_OFF, MSA_CARR, MSA_INPUT, MSA_VOC, MSA_HARM, MSA_MAIN, MSA_N };   /* ASSIGN */
+#define MID_HI0 0xF1u                                      /* after the ARP's: slot B, then the outputs' and SWEEP FOLLOWS */
+enum {
+    MID_SLB0 = MID_HI0,                                    /* slot B's MSL_* (0xF1 .. 0xFB) */
+    MID_SWFOL = MID_SLB0 + MSL_N,                          /* SLOTS > SWEEP FOLLOWS: ALL / SLOTS / MS (§6a) */
+    MID_HI_END
+};
+_Static_assert(MID_END - MID_SLA0 == MSL_N, "mesh_id.h: slot A's IDs");
 #define MESH_NV 256u
-_Static_assert(MID_END <= MID_ARP && MID_ARP + MA_N <= MESH_NV, "mesh_id.h: the ARP's IDs after the rest");
+_Static_assert(MID_END <= MID_ARP && MID_ARP + MA_N <= MID_HI0 && MID_HI_END <= MESH_NV, "mesh_id.h: the ID ranges");
+#define MSL_ID(k, p) ((k) ? MID_SLB0 + (p) : MID_SLA0 + (p))   /* slot k's setting p */
 
 static int16_t mesh_v[MESH_NV] __attribute__((section(".pool")));   /* MK_OWN values (the project keeps them; the pool:
                                                            * .data + .bss is full; set at boot, mesh_store_boot) */
@@ -123,6 +139,16 @@ static const char *const NM_AAND[] = {"OFF", "AND"};
 static const char *const NM_AVEL[] = {"PLAYED", "FIXED", "RAMP", "ACCENT"};
 static const char *const NM_AORD[] = {"NOTE", "PLAYED"};
 static const char *const NM_GPAT[] = {"1", "2", "3", "4", "5", "6", "7", "8"};
+static const char *const NM_SLA[MSA_N] = {"OFF", "EXT CARR", "INPUT", "VOC OUT", "HARM OUT", "MAIN"};
+static const char *const NM_PREPOST[] = {"PRE", "POST"};
+static const char *const NM_FTIME[] = {"2/60ms", "5/150ms", "15/400ms", "40/1s"};   /* FOLLOW's attack / release */
+#define MSL_RATE_N 19u
+#define MSL_RATE_SYNC 9u                                   /* (the first nine: the tempo's) */
+static const char *const NM_LRATE[MSL_RATE_N] = {"4 BAR", "2 BAR", "1 BAR", "1/2", "1/4", "1/4T", "1/8", "1/8T", "1/16",
+                                                 "0.1Hz", "0.2Hz", "0.5Hz", "1Hz", "2Hz", "3Hz", "5Hz", "8Hz", "12Hz",
+                                                 "20Hz"};
+static const char *const NM_LSHAPE[] = {"TRI", "SQR", "S/H"};
+static const char *const NM_SWFOL[] = {"ALL", "SLOTS", "MS"};
 
 #define MD(l, f, lo, hi, df, n) {l, f, lo, hi, df, n, 0}
 #define OWN(l, f, lo, hi, df, n) {MD(l, f, lo, hi, df, n), MK_OWN, 0, 0, 0, 0}
@@ -158,7 +184,8 @@ static const mesh_id_t MESH_MS[MID_MS_N] = {
     OWN("GATE", F_ENUM, 0, 1, 0, NM_ONOFF2), OWN("PATTERN", F_ENUM, 0, 7, 0, NM_GPAT), OWN("RATE", F_PCT, 0, 127, 64, 0),
     OWN("DEPTH", F_PCT, 0, 127, 127, 0),
     TPID("LEVEL", F_PCT, 0, 127, 100, VOC_TRK, P_LEVEL), TPID("PAN", F_BIPCT, -64, 63, 0, VOC_TRK, P_PAN),
-    TPID("STG SEND", F_PCT, 0, 127, 0, VOC_TRK, P_DLY), TPID("REV SEND", F_PCT, 0, 127, 0, VOC_TRK, P_REV),
+    OWN("STG SEND", F_PCT, 0, 127, 0, 0), OWN("REV SEND", F_PCT, 0, 127, 0, 0),   /* (item 9: the dry MS voice's own,
+                                                           * MS > STG / MS > REV; the vocoded voice's are VOC's, bank E) */
     OWN("PATH", F_ENUM, 0, 3, 0, NM_PATH), OWN("INPUT", F_ENUM, 0, 2, 1, NM_LIN), OWN("EXT LVL", F_PCT, 0, 127, 100, 0),
     OWN("VCA", F_ENUM, 0, 2, 0, NM_VCA),
     OWN("SIG LVL", F_PCT, 0, 127, 64, 0), OWN("LOW CUT", F_PCT, 0, 127, 0, 0), OWN("HIGH CUT", F_PCT, 0, 127, 127, 0),
@@ -166,7 +193,7 @@ static const mesh_id_t MESH_MS[MID_MS_N] = {
     OWN("SWEEP", F_FILT, -64, 63, 0, 0),
 };
 
-static const mesh_id_t MESH_GL[MID_END - MID_GSWEEP] = {
+static const mesh_id_t MESH_GL[MID_GL_END - MID_GSWEEP] = {
     OWN("SWEEP", F_FILT, -64, 63, 0, 0),                  /* (§6a: an offset on each section's SWEEP, never on what feeds
                                                            * the vocoder: ms_voice.c ms_gsweep. SLOOP's DJ filter is gone) */
     TPID("VOC", F_PCT, 0, 127, 100, VOC_TRK, P_LEVEL), TPID("HARM", F_PCT, 0, 127, 100, 0, P_LEVEL),   /* (the units'
@@ -202,7 +229,18 @@ static const mesh_id_t MESH_GL[MID_END - MID_GSWEEP] = {
     OWN("FB LIMIT", F_ENUM, 0, 1, 0, NM_SLIM), OWN("RATE", F_PCT, 0, 127, 40, 0),
     OWN("RETURN", F_PCT, 0, 127, 100, 0), TPID("HARM>REV", F_PCT, 0, 127, 0, 0, P_REV),
 };
-_Static_assert(sizeof MESH_GL / sizeof MESH_GL[0] == MID_END - MID_GSWEEP, "MESH_GL: one row an ID");
+_Static_assert(sizeof MESH_GL / sizeof MESH_GL[0] == MID_GL_END - MID_GSWEEP, "MESH_GL: one row an ID");
+static const mesh_id_t MESH_SL[MSL_N] = {                  /* a slot's (both slots': MSL_ID) */
+    OWN("ASSIGN", F_ENUM, 0, MSA_N - 1, MSA_OFF, NM_SLA), OWN("PRE/POST", F_ENUM, 0, 1, 0, NM_PREPOST),
+    OWN("HP CUT", F_CUTOFF, 0, 127, 0, 0), OWN("HP PEAK", F_PCT, 0, 127, 0, 0),
+    OWN("LP CUT", F_CUTOFF, 0, 127, 127, 0), OWN("LP PEAK", F_PCT, 0, 127, 0, 0),
+    OWN("FOLLOW", F_BIPCT, -64, 63, 0, 0), OWN("F TIME", F_ENUM, 0, 3, 1, NM_FTIME),
+    OWN("LFO RATE", F_ENUM, 0, MSL_RATE_N - 1, 12, NM_LRATE), OWN("LFO SHAPE", F_ENUM, 0, 2, 0, NM_LSHAPE),
+    OWN("LFO AMT", F_BIPCT, -64, 63, 0, 0),
+};
+static const mesh_id_t MESH_XT[MID_HI_END - MID_SWFOL] = {   /* after slot B */
+    OWN("SWEEP FOL", F_ENUM, 0, 2, 0, NM_SWFOL),
+};
 
 /* the ARP's (MK_ARP, 0xC0 + MA_*; the generators' A / B / C read HITS / STEPS / ROTATE under EUCLID, DENSITY (of 16)
  * / LENGTH / SEED under SEED: the page names them as they are) */
@@ -271,8 +309,14 @@ static const mesh_id_t *mesh_id(uint32_t id)
 {
     if (id < MID_LINE + MID_MS_N)
         return (id & 0x3Fu) < MID_MS_N ? &MESH_MS[id & 0x3Fu] : 0;
-    if (id >= MID_GSWEEP && id < MID_END)
+    if (id >= MID_GSWEEP && id < MID_GL_END)
         return &MESH_GL[id - MID_GSWEEP];
+    if (id >= MID_SLA0 && id < MID_END)
+        return &MESH_SL[id - MID_SLA0];
+    if (id >= MID_SLB0 && id < MID_SLB0 + MSL_N)
+        return &MESH_SL[id - MID_SLB0];
+    if (id >= MID_SWFOL && id < MID_HI_END)
+        return &MESH_XT[id - MID_SWFOL];
     if (id >= MID_ARP && id < MID_ARP + MA_N)
         return &MESH_ARP[id - MID_ARP];
     return 0;
@@ -395,8 +439,9 @@ static int mesh_live(uint32_t id)
         return (int)((mesh_line(id) ? MS_LIVE_L : MS_LIVE_C) >> (id & 0x3Fu) & 1u);
     return m->kind != MK_OWN || id == MID_VOCON || id == MID_HARMON || id == MID_LOOPLEN || id == MID_BRGRID ||
            (id >= MID_SMODE && id <= MID_RRET) || id == MID_GSWEEP || id == MID_LMS || id == MID_LLINE ||
-           id == MID_MLEN || id == MID_UNDO || id == MID_CHAIN || id == MID_ORDER || id == MID_INPAIR;   /* (ms_voice.c reads
-                                                           * these; UNDO: mesh_ui.c. Not built: DRY, the SLOTs) */
+           id == MID_MLEN || id == MID_UNDO || id == MID_CHAIN || id == MID_ORDER || id == MID_INPAIR ||
+           id == MID_SLOTA || id == MID_SLOTB || id >= MID_SLA0;   /* (ms_voice.c reads these, the slots mesh_slots.h;
+                                                           * UNDO: mesh_ui.c. Not built: DRY) */
 }
 static void mesh_defaults(void)                            /* the own values to their defaults (a new project) */
 {

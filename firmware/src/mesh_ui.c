@@ -53,18 +53,33 @@ static const uint8_t LANE_Q[4][4] = {                   /* the lane's quick cont
     {MID_HPCUT, MID_LPEG, MID_LINE + MID_EXTLVL, MID_FXSEND},
     {MID_PFADE, MID_PXFADE, MID_MLEN, MID_UNDO}};
 /* the FX pages' K5-K8 (§11.3): the STAGE (mesh_stage.h), the reverb, the sends (VOC / MS: track 3's; the LINE's: T2's) */
-#define MZ_FXP_N 4u
-static const char *const MZ_FXP_T[MZ_FXP_N] = {"STAGE", "STAGE 2", "REVERB", "SENDS"};
+/* (item 9: SENDS 2, the dry MS voice's own; item 8: SLOTS and three pages a slot, mesh_slots.h) */
+#define MZ_FXP_N 12u
+#define MZ_FXP_SL 5u                                   /* SLOTS; then SLOT A, A 2, A 3, SLOT B, B 2, B 3 */
+static const char *const MZ_FXP_T[MZ_FXP_N] = {"STAGE", "STAGE 2", "REVERB", "SENDS", "SENDS 2", "SLOTS", "SLOT A",
+                                               "SLOT A 2", "SLOT A 3", "SLOT B", "SLOT B 2", "SLOT B 3"};
+#define MZ_SLK(k) {MSL_ID(k, MSL_PREPOST), (k) ? MID_SLOTB : MID_SLOTA, MSL_ID(k, MSL_FOLLOW), MSL_ID(k, MSL_FTIME)}, \
+    {MSL_ID(k, MSL_HPCUT), MSL_ID(k, MSL_HPPEAK), MSL_ID(k, MSL_LPCUT), MSL_ID(k, MSL_LPPEAK)}, \
+    {MSL_ID(k, MSL_LRATE), MSL_ID(k, MSL_LSHAPE), MSL_ID(k, MSL_LAMT), MSL_ID(k, MSL_ASSIGN)}
 static const uint8_t MZ_FXK[MZ_FXP_N][4] = {
     {MID_SMODE, MID_STIME, MID_DFDBK, MID_DMIX},
     {MID_SLOW, MID_SHIGH, MID_SLIM, MID_SRATE},
     {MID_RSIZE, MID_RDAMP, MID_RRET, MID_HREV},
-    {MID_FXSEND, MID_LINE + MID_FXSEND, MID_REVSEND, MID_LINE + MID_REVSEND}};
+    {MID_SVOC, MID_LINE + MID_FXSEND, MID_SMS, MID_LINE + MID_REVSEND},
+    {MID_FXSEND, MID_REVSEND, MID_FXRET, MID_HREV},
+    {MSL_ID(0, MSL_ASSIGN), MSL_ID(1, MSL_ASSIGN), MID_SWFOL, MID_GSWEEP},
+    MZ_SLK(0), MZ_SLK(1)};
+#define MZ_SLL {"PRE/PST", "SWEEP", "FOLLOW", "F TIME"}, {"HP CUT", "HP PEAK", "LP CUT", "LP PEAK"}, \
+    {"LFO RT", "LFO SHP", "LFO AMT", "ASSIGN"}
+#define MZ_SLS {"P/P", "SWEEP", "FOLW", "FTIME"}, {"HPC", "HPPK", "LPC", "LPPK"}, {"RATE", "SHAPE", "AMT", "ASGN"}
 static const char *const MZ_FXL[2][MZ_FXP_N][4] = {   /* the labels: the knobs' (7), the strip's (5) */
     {{"MODE", "TIME", "FEEDBK", "RETURN"}, {"LOW EQ", "HIGH EQ", "FB LIMIT", "RATE"}, {"SIZE", "DAMP", "RETURN", "HRM>REV"},
-     {"VOC>STG", "LIN>STG", "VOC>REV", "LIN>REV"}},
+     {"VOC>STG", "LIN>STG", "VOC>REV", "LIN>REV"}, {"MS>STG", "MS>REV", "STG RET", "HRM>REV"},
+     {"A PLACE", "B PLACE", "SWP FOL", "SWEEP"}, MZ_SLL, MZ_SLL},
     {{"MODE", "TIME", "FDBK", "RET"}, {"LOW", "HIGH", "LIMIT", "RATE"}, {"SIZE", "DAMP", "RET", "H>REV"},
-     {"V>STG", "L>STG", "V>REV", "L>REV"}}};
+     {"V>STG", "L>STG", "V>REV", "L>REV"}, {"M>STG", "M>REV", "RET", "H>REV"}, {"A ON", "B ON", "SW FL", "SWEEP"},
+     MZ_SLS, MZ_SLS}};
+static void msl_cuts(uint32_t k, int32_t *hc, int32_t *lc);   /* (mesh_slots.h: the cutoffs last block, cut points) */
 /* the ARP pages' K5-K8 (§12.3): the lane's MA_* (mesh_arp.h); ARP 2's K8 is FREE's ms while RATE is FREE */
 #define MZ_ARP_N 12u
 #define MZ_AP_GATE 8u                                  /* GATE, GATE 2: the pads draw the BAR's 16 steps */
@@ -1240,6 +1255,31 @@ static void mz_knobrow(int32_t cy)
         mz_ctext(cx - 28, 56, cy + 41 + (vf != &FONT_M) * 2, vf, val, hot ? C_BLACK : live ? C_WHITE : TE_G2);
     }
 }
+/* a filter slot's picture (item 8): its passband over 50 Hz .. 15 kHz, HP to LP as they are now (the knobs, SWEEP,
+ * FOLLOW, the LFO), the PEAKs as ticks; where it is and PRE / POST */
+static void mz_slot_pic(int32_t y, uint32_t k)
+{
+    int32_t hc, lc, x0 = 8, w = 224, xh, xl, a = mesh_v[MSL_ID(k, MSL_ASSIGN)], yb = y + 16;
+    uint16_t c = TE_COL[(k ? 3u : 1u)], cd = TE_DIM[(k ? 3u : 1u)];
+    char t[28];
+    msl_cuts(k, &hc, &lc);
+    xh = x0 + clamp(hc, 0, 128 << 8) * w / (128 << 8), xl = x0 + clamp(lc, 0, 128 << 8) * w / (128 << 8);
+    str_cpy(t, k ? "SLOT B  " : "SLOT A  ", sizeof t);
+    str_cpy(t + 8, NM_SLA[clamp(a, 0, MSA_N - 1)], sizeof t - 8u);
+    if (a >= MSA_VOC)
+        str_cpy(t + str_len(t), mesh_v[MSL_ID(k, MSL_PREPOST)] ? "  POST" : "  PRE", sizeof t - str_len(t));
+    cv_text(x0, y, &FONT_S, t, a ? c : TE_G3);
+    cv_rect(x0, yb, w, 12, TE_G1);
+    if (!a)
+        return;
+    if (xl > xh)
+        cv_rect(xh, yb, xl - xh, 12, cd);
+    cv_rect(xh, yb - 2, 2, 16, c), cv_rect(xl - 2, yb - 2, 2, 16, c);
+    if (mesh_v[MSL_ID(k, MSL_HPPEAK)])
+        cv_rect(xh - 1, yb - 2 - mesh_v[MSL_ID(k, MSL_HPPEAK)] / 32, 4, 2 + mesh_v[MSL_ID(k, MSL_HPPEAK)] / 32, C_WHITE);
+    if (mesh_v[MSL_ID(k, MSL_LPPEAK)])
+        cv_rect(xl - 3, yb - 2 - mesh_v[MSL_ID(k, MSL_LPPEAK)] / 32, 4, 2 + mesh_v[MSL_ID(k, MSL_LPPEAK)] / 32, C_WHITE);
+}
 /* STAGE 2's line: what RATE and the EQ do in this mode */
 static const char *sg_note2(void)
 {
@@ -1472,16 +1512,25 @@ static void mz_page_paint(const char *t)
         return;
     }
     if (mz.scr == MZ_FX) {                              /* FX (s_fx, §11.3): a page's four, its picture under */
-        char r[12];
-        str_cpy(r, "FX 1/4  < >", sizeof r);
-        r[3] = (char)('1' + mz.fxp % MZ_FXP_N);
-        mz_head(MZ_FXP_T[mz.fxp % MZ_FXP_N], r);
+        char r[16];
+        uint32_t pg = mz.fxp % MZ_FXP_N, q = 3;
+        str_cpy(r, "FX ", sizeof r);
+        if (pg + 1u >= 10u)
+            r[q++] = '1';
+        r[q++] = (char)('0' + (pg + 1u) % 10u);
+        str_cpy(r + q, "/12  < >", sizeof r - q);
+        mz_head(MZ_FXP_T[pg], r);
         mz_knobrow(56);
-        if (mz.fxp % MZ_FXP_N == 0u)
+        if (pg == 0u)
             mz_stage_pic(124);
-        else
-            cv_text(4, 130, &FONT_S, mz.fxp % MZ_FXP_N == 1u ? sg_note2() : mz.fxp % MZ_FXP_N == 2u ?
-                    "THE REVERB: ITS OWN SENDS" : "VOC: THE VOC / MS TRACK", TE_G3);
+        else if (pg > MZ_FXP_SL)
+            mz_slot_pic(124, (pg - MZ_FXP_SL - 1u) / 3u);
+        else if (pg == MZ_FXP_SL) {
+            mz_slot_pic(122, 0);
+            mz_slot_pic(154, 1);
+        } else
+            cv_text(4, 130, &FONT_S, pg == 1u ? sg_note2() : pg == 2u ? "THE REVERB: ITS OWN SENDS" :
+                    pg == 3u ? "VOC: THE VOCODED VOICE" : "MS: THE DRY MS VOICE (MS LEVEL)", TE_G3);
     } else {                                            /* CHORD: its three */
         mz_head(t, "MS  TRACK 3");
         mz_knobrow(56);
