@@ -70,6 +70,8 @@ static struct {
     uint32_t ratu, ratt;
     uint32_t salt, ct, pt;                                  /* seed 0's salt; PLAYED: capture, playback (units) */
     uint8_t vel, capn[MA_PLN];                              /* the last key's velocity; the captured notes */
+    uint32_t ls, lb;                                        /* the step last played (before OFFSET) and its bar: the
+                                                             * page's picture follows them (mesh_ui.c mz_arp_pic) */
 } mar[2] __attribute__((section(".pool")));
 
 static const int16_t MA_DEF[MA_N] = {
@@ -324,10 +326,18 @@ static void ma_eval(const track_t *t, const ma_lane_t *L, uint32_t s, const uint
 }
 
 /* ---- playing ---- */
+/* the HARM lane's notes reach the harmoniser as keys (smk_harm.h HM_SK: a key always gets a voice, a pad's interval
+ * gives way and comes back), not as the sequence (HM_SQ, which arp_tick's caller sets: the lowest holder, dropped when
+ * the pads hold the voices; the owner, 2026-12-06: "intervals stay on and the ARP notes aren't treated as keys") */
+#ifdef SMK_HARM
+#define MA_AS_KEY(l, x) do { uint8_t hs_ = hm_src; if (l) hm_src = HM_SK; x; hm_src = hs_; } while (0)
+#else
+#define MA_AS_KEY(l, x) do { (void)(l); x; } while (0)
+#endif
 static void ma_end(track_t *t, uint32_t l, uint32_t i)      /* sounding note i ends */
 {
     if (mar[l].note[i]) {
-        trk_note_off(t, mar[l].note[i]);
+        MA_AS_KEY(l, trk_note_off(t, mar[l].note[i]));
         seq_out_off(t, mar[l].note[i]);
         mar[l].note[i] = 0;
     }
@@ -355,7 +365,7 @@ static void ma_play(track_t *t, uint32_t l, uint32_t nt, uint32_t vel, uint32_t 
         i = j;
     }
     vel = vel ? (vel > 127u ? 127u : vel) : 1u;
-    trk_note_on(t, nt, vel);
+    MA_AS_KEY(l, trk_note_on(t, nt, vel));
     seq_out_on(t, nt, vel);
     if (((song.rec >> trk_index(t)) & 1u) && song.playing)
         rec_note(t, nt, vel, 0, 0);
@@ -617,6 +627,7 @@ static void ma_tick(track_t *t, uint32_t adv)
     if (!fire)
         return;
     mar[l].step++;
+    mar[l].ls = s, mar[l].lb = bar;
     s += (uint32_t)clamp(L->v[MA_OFFSET], 0, 15);
     if (!L->v[MA_SEED] && s % 16u == 0u)
         mar[l].salt = rng();                                /* (SEED 0: new dice every pass) */

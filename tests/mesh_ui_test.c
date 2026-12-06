@@ -521,6 +521,59 @@ static void arp_test(void)
         }
         check(first == 65u && seen[0] && seen[1] && seen[2], "arp: PLAYED replays the phrase on a new chord (F, then D, then A)");
     }
+    {   /* the page's picture is what plays (the owner, 2026-12-06): every step the arp fires, playing, is the step the
+         * picture lights, evaluated with the bar and the dice the picture uses (mar ls / lb / salt); RANDOM with SEED 0
+         * (new dice every pass), three rates, every RETRIGGER */
+        static const uint8_t RATE[3] = {4, 8, 2};       /* 1/16, 1/8T, 1/4 */
+        track_t *t = &trk[VOC_TRK];
+        static track_t keep;
+        static ma_lane_t keepl;
+        uint32_t r, rt, fires = 0, bad = 0, old = 0, ms;
+        keep = *t, keepl = mal[0];
+        t->held[0] = 57, t->held[1] = 60, t->held[2] = 64, t->held[3] = 67, t->nheld = 4;
+        held_key[VOC_TRK][0] = held_key[VOC_TRK][1] = held_key[VOC_TRK][2] = held_key[VOC_TRK][3] = 0;
+        for (r = 0; r < 3u; r++)
+            for (rt = 0; rt < 3u; rt++) {
+                uint32_t last;
+                ma_defaults(0);
+                mal[0].v[MA_SRC] = MAS_ARP, mal[0].v[MA_STYLE] = MST_RND, mal[0].v[MA_SEED] = 0;
+                mal[0].v[MA_GATE] = 5, mal[0].v[MA_RATE] = RATE[r], mal[0].v[MA_RETRIG] = (int16_t)rt;
+                mal[0].v[MA_OFFSET] = (int16_t)(rt * 3u);
+                mar[0].started = 0;
+                seq_reset_tracks(0);
+                last = mar[0].step;
+                for (ms = 0; ms < 2500u; ms++) {
+                    host_ms(1);
+                    if (mar[0].step != last) {
+                        uint8_t lst[16];
+                        ma_out_t o;
+                        uint32_t nn = ma_notes(t, &mal[0], lst), j, hit = 0;
+                        last = mar[0].step;
+                        ma_eval(t, &mal[0], mar[0].ls + (uint32_t)mal[0].v[MA_OFFSET], lst, nn, mar[0].lb, ma_spb(&mal[0]),
+                                mar[0].salt, &o);
+                        if (!o.on)
+                            continue;
+                        fires++;
+                        for (j = 0; j < 4u; j++)
+                            hit |= mar[0].note[j] == o.note[0];
+                        bad += !hit;
+                        {                                /* (the picture before: column (step - 1) % 16, its bar, dice 0) */
+                            ma_out_t q;
+                            uint32_t c = (mar[0].step - 1u) % 16u;
+                            ma_eval(t, &mal[0], c + (uint32_t)mal[0].v[MA_OFFSET], lst, nn, c / ma_spb(&mal[0]), ma_spb(&mal[0]), 0u, &q);
+                            old += !q.on || q.note[0] != o.note[0];
+                        }
+                    }
+                }
+                song.playing = 0;
+                ma_end_all(t, 0);
+            }
+        printf("arp: the picture's steps: %u fired, %u not as drawn\n", fires, bad);
+        printf("arp: (the picture as built in a5a117d: %u of them drawn otherwise)\n", old);
+        check(fires > 100u && bad == 0u, "arp: the page's lit step is the notes played (every rate, RETRIGGER, SEED 0's dice)");
+        *t = keep, mal[0] = keepl;
+        host_ms(20);
+    }
     {   /* PLAYED with HOLD on, through the keys (seq.c input_on / input_off): HOLD latched the capture's keys (KBD HOLD),
          * so no release reached it and every note ran to the pattern's end (the owner, 2026-12-06) */
         track_t *t = &trk[VOC_TRK];
@@ -834,6 +887,43 @@ int main(int argc, char **argv)
                 check(mesh_ch == MCH_OFF, "  .. not chained");
         }
         host_feed = 0;
+        /* the ARP on the HARM lane plays as keys (the owner, 2026-12-06): three pads' intervals hold the three voices;
+         * every ARP note still gets a voice (a pad's gives way), and the pad has it back when the note ends */
+        {
+            uint32_t v, got = 0, back = 0, k;
+            mesh_v[MID_VOCON] = 0, mesh_v[MID_HARMON] = 1;
+            mz_units_apply();
+            idle(20);
+            trk[0].held[0] = 60, trk[0].nheld = 1, mal[1].v[MA_SRC] = MAS_OFF;   /* (the lane's own arp idle, a key
+                                                         * held so it lets the notes played here sound) */
+            hm_src = HM_SP;
+            hm_note_on(55, HM_SP), hm_note_on(59, HM_SP), hm_note_on(62, HM_SP);
+            hm_src = 0;
+            host_ms(10);
+            for (k = 0; k < 4u; k++) {
+                uint32_t nt = 67u + 2u * k;
+                hm_src = HM_SQ;                          /* (as arp_tick runs: seq.c) */
+                ma_play(&trk[0], 1, nt, 100, 16u * BEAT_U);
+                hm_src = 0;
+                host_ms(10);                             /* (a taken voice fades out first: HM_SWB blocks) */
+                for (v = 0; v < 3u; v++)
+                    got += hm.note[v] == nt;
+                hm_src = HM_SQ;
+                ma_end_all(&trk[0], 1);
+                hm_src = 0;
+                host_ms(10);
+            }
+            idle(10);
+            for (v = 0; v < 3u; v++)
+                back += hm.note[v] == 55u || hm.note[v] == 59u || hm.note[v] == 62u;
+            printf("mesh: arp on HARM: %u of 4 notes got a voice over three pads; %u pads' voices back\n", got, back);
+            check(got == 4u, "arp on the HARM lane: its notes take voices as keys (the pads' intervals give way)");
+            check(back == 3u, "arp on the HARM lane: the pads' intervals come back when its notes end");
+            hm_src = HM_SP;
+            hm_note_off(55, HM_SP), hm_note_off(59, HM_SP), hm_note_off(62, HM_SP);
+            hm_src = 0;
+            trk[0].nheld = 0;
+        }
         mesh_v[MID_VOCON] = mesh_v[MID_HARMON] = 0;
         mz_units_apply();
         idle(20);

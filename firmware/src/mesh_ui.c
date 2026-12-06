@@ -717,7 +717,11 @@ static void mesh_leds(void)
     uint32_t p;
     if (mz_arp_gate()) {                                /* the BAR's steps: on in the lane's colour, the step playing white */
         uint32_t l = mesh_arp_lane(), ln = l ? LN_HARM : LN_MS, pat = mal[l].bar[(uint32_t)mal[l].v[MA_BAR] & 7u].pat;
-        uint32_t spb = ma_spb(&mal[l]), cur = mar[l].started && mar[l].step ? ((mar[l].step - 1u) % spb) * 16u / spb : 99u;
+        uint32_t spb = ma_spb(&mal[l]), cyc = (uint32_t)clamp(mal[l].v[MA_CYCLE], 1, 8);
+        uint32_t cur = mar[l].started && mar[l].step && mal[l].v[MA_SRC] &&
+                       mar[l].lb % cyc == ((uint32_t)mal[l].v[MA_BAR] & 7u) % cyc ? (mar[l].ls % spb) * 16u / spb : 99u;   /* (the
+                                                         * step the arp played, as ma_eval places it, while the BAR edited
+                                                         * is the one playing) */
         for (p = 0; p < 16u; p++) {
             uint32_t sh = (pat >> p) & 1u ? 0u : 4u;
             if (p == cur)
@@ -1161,7 +1165,7 @@ static void mz_stage_pic(int32_t y)
 static ma_lane_t mz_apv __attribute__((section(".pool")));
 static void mz_arp_pic(int32_t y)
 {
-    uint32_t l = mesh_arp_lane(), ln = l ? LN_HARM : LN_MS, n, i, spb, base, lo = 127, hi = 0, cur = 99u;
+    uint32_t l = mesh_arp_lane(), ln = l ? LN_HARM : LN_MS, n, i, spb, base, lo = 127, hi = 0, cur = 99u, live;
     const ma_lane_t *L = &mal[l];
     track_t *t = ma_track(l);
     uint8_t lst[16];
@@ -1227,10 +1231,15 @@ static void mz_arp_pic(int32_t y)
         info = "SOURCE OFF: K5 TO START";
     }
     spb = ma_spb(&mz_apv);
-    base = mz_arp_gate() ? ((uint32_t)L->v[MA_BAR] & 7u) * spb : 0u;   /* (GATE: the BAR edited) */
+    /* the 16 steps drawn: playing, the 16 holding the step the arp last played, each with the bar and the dice the arp
+     * plays it with (its step and bar: RETRIGGER and the transport decide them, mar ls / lb; SEED 0's salt), so the lit
+     * column is the notes heard (the owner, 2026-12-06: "the notes in the display don't always align"); stopped or
+     * GATE (the BAR edited) from the bar's start */
+    live = mar[l].started && mar[l].step && L->v[MA_SRC] && !mz_arp_gate();
+    base = mz_arp_gate() ? ((uint32_t)L->v[MA_BAR] & 7u) * spb : live ? mar[l].ls - mar[l].ls % 16u : 0u;
     for (i = 0; i < 16u; i++) {
-        uint32_t s = base + i;
-        ma_eval(t, &mz_apv, s + (uint32_t)clamp(L->v[MA_OFFSET], 0, 15), lst, n, s / spb, spb, 0u, &o[i]);
+        uint32_t s = base + i, bar = live ? (uint32_t)((int32_t)mar[l].lb + (int32_t)(s / spb) - (int32_t)(mar[l].ls / spb)) : s / spb;
+        ma_eval(t, &mz_apv, s + (uint32_t)clamp(L->v[MA_OFFSET], 0, 15), lst, n, bar, spb, live ? mar[l].salt : 0u, &o[i]);
         if (o[i].on || o[i].tie) {
             uint32_t j;
             for (j = 0; j < o[i].n; j++)
@@ -1239,7 +1248,9 @@ static void mz_arp_pic(int32_t y)
     }
     if (lo > hi)
         lo = hi = 60;
-    if (mar[l].started && mar[l].step && L->v[MA_SRC])
+    if (live)
+        cur = mar[l].ls % 16u;
+    else if (mar[l].started && mar[l].step && L->v[MA_SRC])
         cur = (mar[l].step - 1u) % 16u;
     for (i = 0; i < 16u; i++) {                         /* the columns, a beat's four a shade apart */
         int32_t x = x0 + (int32_t)i * w;
@@ -1794,7 +1805,8 @@ static uint32_t mz_sig(void)
         for (k = 0; k < TSEL->nheld; k++)
             s = s * 31u + TSEL->held[k];
         if (mar[l].started)
-            s = s * 31u + mar[l].step % 16u;
+            s = s * 31u + mar[l].step % 16u + mar[l].ls * 17u + mar[l].lb * 19u + mar[l].salt;   /* (what the picture
+                                                         * follows: the step played, its bar, the dice) */
         if (mar[l].cap)                                 /* (ARMED's flash, CAPTURING's line and bar: they move) */
             s = s * 31u + (fm1_ms / 400u & 1u) + (mar[l].cap == 2u ? mar[l].ct / MA_TICK / 6u * 2u : 0u);
     }
