@@ -77,7 +77,7 @@ enum { MSA_OFF, MSA_CARR, MSA_INPUT, MSA_VOC, MSA_HARM, MSA_MAIN, MSA_N };   /* 
 enum {
     MID_SLB0 = MID_HI0,                                    /* slot B's MSL_* (0xF1 .. 0xFB) */
     MID_SWFOL = MID_SLB0 + MSL_N,                          /* SLOTS > SWEEP FOLLOWS: ALL / SLOTS / MS (§6a) */
-    MID_MAIN,                                              /* OUTPUTS > MAIN OUT: what the headphones hear (item 11) */
+    MID_MAIN,                                              /* OUTPUTS > HEADPHONES: what the headphone out (3.5 mm jack) plays (item 11) */
     MID_SPUNCH,                                            /* OUTPUTS > STEM PUNCH: the pairs' rings (smk_tpunch.h stem_fx) */
     MID_HI_END
 };
@@ -244,7 +244,7 @@ static const mesh_id_t MESH_SL[MSL_N] = {                  /* a slot's (both slo
 };
 static const mesh_id_t MESH_XT[MID_HI_END - MID_SWFOL] = {   /* after slot B */
     OWN("SWEEP FOL", F_ENUM, 0, 2, 0, NM_SWFOL),
-    OWN("MAIN OUT", F_ENUM, 0, 3, 0, NM_MAIN),
+    OWN("HEADPHONES", F_ENUM, 0, 3, 0, NM_MAIN),   /* (the owner 2026-12-07: Headphone Out, the 3.5 mm jack) */
     {MD("STEM PUNCH", F_ENUM, 0, 2, 1, NM_SPUNCH), MK_U8, 0, 0, 0, (void *)&stem_fx},   /* (the menu's PUNCH > STEM FX) */
 };
 

@@ -56,7 +56,7 @@ static const uint8_t LANE_Q[4][4] = {                   /* the lane's quick cont
 /* (item 9: SENDS 2, the dry MS voice's own; item 8: SLOTS and three pages a slot, mesh_slots.h; item 11: OUTPUTS) */
 #define MZ_FXP_N 13u
 #define MZ_FXP_SL 5u                                   /* SLOTS; then SLOT A, A 2, A 3, SLOT B, B 2, B 3 */
-#define MZ_FXP_OUT 12u                                 /* OUTPUTS: MAIN OUT, STEM PUNCH, the pairs and their rings */
+#define MZ_FXP_OUT 12u                                 /* OUTPUTS: HEADPHONES, STEM PUNCH, the pairs and their rings */
 static const char *const MZ_FXP_T[MZ_FXP_N] = {"STAGE", "STAGE 2", "REVERB", "SENDS", "SENDS 2", "SLOTS", "SLOT A",
                                                "SLOT A 2", "SLOT A 3", "SLOT B", "SLOT B 2", "SLOT B 3", "OUTPUTS"};
 #define MZ_SLK(k) {MSL_ID(k, MSL_PREPOST), (k) ? MID_SLOTB : MID_SLOTA, MSL_ID(k, MSL_FOLLOW), MSL_ID(k, MSL_FTIME)}, \
@@ -77,10 +77,10 @@ static const uint8_t MZ_FXK[MZ_FXP_N][4] = {
 static const char *const MZ_FXL[2][MZ_FXP_N][4] = {   /* the labels: the knobs' (7), the strip's (5) */
     {{"MODE", "TIME", "FEEDBK", "RETURN"}, {"LOW EQ", "HIGH EQ", "FB LIMIT", "RATE"}, {"SIZE", "DAMP", "RETURN", "HRM>REV"},
      {"VOC>STG", "LIN>STG", "VOC>REV", "LIN>REV"}, {"MS>STG", "MS>REV", "STG RET", "HRM>REV"},
-     {"A PLACE", "B PLACE", "SWP FOL", "SWEEP"}, MZ_SLL, MZ_SLL, {"MAIN", "PUNCH", "", ""}},
+     {"A PLACE", "B PLACE", "SWP FOL", "SWEEP"}, MZ_SLL, MZ_SLL, {"PHONES", "PUNCH", "", ""}},
     {{"MODE", "TIME", "FDBK", "RET"}, {"LOW", "HIGH", "LIMIT", "RATE"}, {"SIZE", "DAMP", "RET", "H>REV"},
      {"V>STG", "L>STG", "V>REV", "L>REV"}, {"M>STG", "M>REV", "RET", "H>REV"}, {"A ON", "B ON", "SW FL", "SWEEP"},
-     MZ_SLS, MZ_SLS, {"MAIN", "PNCH", "", ""}}};
+     MZ_SLS, MZ_SLS, {"PHNS", "PNCH", "", ""}}};
 /* the MS engine for the pads' LEDs and the MG tile (mesh-ui-spec.md 5.3a, 12.3a): 0 the CARRIER, 1 the LINE. ms_voice.c
  * gathers a block into ms_led_acc (the voices, ms_line), ms_block publishes it to ms_led and starts the next */
 typedef struct {
@@ -1432,12 +1432,12 @@ static void mz_slot_pic(int32_t y, uint32_t k)
     if (mesh_v[MSL_ID(k, MSL_LPPEAK)])
         cv_rect(xl - 3, yb - 2 - mesh_v[MSL_ID(k, MSL_LPPEAK)] / 32, 4, 2 + mesh_v[MSL_ID(k, MSL_LPPEAK)] / 32, C_WHITE);
 }
-/* OUTPUTS' picture (item 11): this start's USB LAYOUT, its three pairs as tiles (MAIN OUT's lit), each ring's length
+/* OUTPUTS' picture (item 11): this start's USB LAYOUT, its three pairs as tiles (HEADPHONES' lit), each ring's length
  * (the pairs' with STEM PUNCH on, the master's on the mix); STEREO: the mix alone */
 static void mz_out_pic(int32_t y)
 {
     static const char *const PN[4][3] = {{"MIX", "", ""}, {"WET", "DRY", "FX"}, {"WET", "DRY", "SYNTH"}, {"VOC", "HARM", "MS"}};
-    static const uint8_t PS[4][3] = {{0, 9, 9}, {0, 1, 2}, {0, 1, 3}, {9, 9, 3}};   /* (MAIN OUT's MO_*; 9: none) */
+    static const uint8_t PS[4][3] = {{0, 9, 9}, {0, 1, 2}, {0, 1, 3}, {9, 9, 3}};   /* (HEADPHONES' MO_*; 9: none) */
     static const uint8_t PC[4][3] = {{0, 0, 0}, {0, 2, 1}, {0, 2, 3}, {0, 1, 3}};   /* (the tile's colour: TE_COL) */
     uint32_t lay = (uint32_t)usb_layout_now() & 3u, sel = (uint32_t)mesh_v[MID_MAIN] & 3u, p, r = 0, np = lay ? 3u : 1u;
     char t[24], b[12];

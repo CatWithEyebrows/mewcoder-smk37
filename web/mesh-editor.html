@@ -658,10 +658,10 @@ function renderSlots(m) {
   m.append(grid(byPage(1), 0, "SLOT B"));
 }
 function renderOutputs(m) {
-  const main = find("OUTPUTS", "MAIN OUT"), pun = find("OUTPUTS", "STEM PUNCH");
+  const main = find("OUTPUTS", "HEADPHONES"), pun = find("OUTPUTS", "STEM PUNCH");
   const T4 = [["WET", "var(--perf)", "the mix: units, FX returns, the punch-ins"], ["DRY", "var(--k2)", "the inputs as they came (IN 1 left, IN 2 right)"],
     ["FX", "var(--k4)", "the returns alone: the STAGE and the reverb"], ["SYNTH", "var(--ms)", "the MS section: the carrier, or the LINE processing"]];
-  const s1 = el("div", "sec"); s1.append(el("h3", null, "MAIN OUT: WHAT THE HEADPHONES HEAR"));
+  const s1 = el("div", "sec"); s1.append(el("h3", null, "HEADPHONE OUT (3.5MM JACK)"));
   const tiles = el("div", "tiles"), tb = T4.map(([n, c, d], i) => {
     const b = el("button", "tile"); b.style.setProperty("--tc", c); b.append(el("b", null, n), el("span", null, d));
     b.onclick = () => { send(main, i, 0); upd(i); }; tiles.append(b); return b;
@@ -669,11 +669,11 @@ function renderOutputs(m) {
   const upd = v => tb.forEach((b, i) => b.classList.toggle("on", i === v));
   if (main >= 0) { upd(V(main)); ctls.set(`${main}:0`, v => upd(v)); }
   s1.append(tiles);
-  s1.append(el("p", "note", "The headphone jack is for listening; the unit's audio goes out over USB, as USB LAYOUT sets it (below), whatever MAIN OUT is. With a stem layout the headphones hear the chosen pair exactly as it goes out, punch-ins included."));
+  s1.append(el("p", "note", "Picks what you hear in the headphones. It does not change what goes out over USB."));
   m.append(s1);
   const s2 = el("div", "sec"); s2.append(el("h3", null, "STEM PUNCH"));
   if (pun >= 0) { const g = el("div", "grid"); g.append(control(pun, desc.get(pun), 0, 0)); s2.append(g); }
-  s2.append(el("p", "note", "With a stem layout and STEM PUNCH on, every USB pair has its own ring for the rhythmic punch-ins (loops, STUTTER, REVERSE, STOP, HALF, GATE, REWIND): PUNCH stores at 22 kHz (twice the time), PUNCH HQ at the full rate. The tonal ones play on the mix (WET and the headphones). In STEREO, or with STEM PUNCH OFF, the one pair holds every punch-in, 1.49 s. MAIN OUT picks what the headphones hear."));
+  s2.append(el("p", "note", "With a stem layout and STEM PUNCH on, every USB pair has its own ring for the rhythmic punch-ins (loops, STUTTER, REVERSE, STOP, HALF, GATE, REWIND): PUNCH stores at 22 kHz (twice the time), PUNCH HQ at the full rate. The tonal ones play on the mix (WET and the headphones). In STEREO, or with STEM PUNCH OFF, the one pair holds every punch-in, 1.49 s."));
   m.append(s2);
   const s3 = el("div", "sec"); s3.append(el("h3", null, "USB LAYOUTS (SET ON THE UNIT: HOME MENU > USB > USB LAYOUT, USB RE-PLUGS)"));
   const C = { WET: "var(--perf)", DRY: "var(--k2)", FX: "var(--k4)", SYNTH: "var(--ms)", VOC: "var(--voc)", HARM: "var(--harm)", MS: "var(--ms)", MIX: "var(--perf)" };
