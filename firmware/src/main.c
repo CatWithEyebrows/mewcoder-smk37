@@ -246,6 +246,16 @@ static void smk_faders(void)
         smk_flive = 0;
         ui.force = 1;
     }
+#if SMK_MESH_BUILD
+    {   /* ORDER swapped bank A's faders 1 and 2 (ui_fbank.c mesh_fb_id): each waits to pick up its new unit's level */
+        static int16_t ord = -1;
+        if (mesh_v[MID_ORDER] != ord) {
+            if (ord >= 0 && smk_fbank % FB_N == 0u)
+                smk_flive &= (uint8_t)~3u;
+            ord = mesh_v[MID_ORDER];
+        }
+    }
+#endif
     for (i = 0; i < 4u && i < NTRK; i++) {
         uint32_t v = fm1_in.fader[i];
         int16_t *pv;

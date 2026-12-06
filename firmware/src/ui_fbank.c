@@ -17,6 +17,9 @@ static const uint8_t MESH_FB[7][4] = {{MID_LVOC, MID_LHARM, MID_LMS, MID_LLINE},
 static uint32_t mesh_fb_id(uint32_t b, uint32_t i)
 {
     uint32_t id = MESH_FB[b % 7u][i & 3u];
+    if (b % 7u == 0u && (i & 3u) < 2u && mesh_v[MID_ORDER])   /* (A: faders 1 and 2 the units as HOME's lanes 1 and 2,
+                                                         * ORDER swapping them: mesh_ui.c mz_at; the owner, 2026-12-06) */
+        id = (i & 3u) ? MID_LVOC : MID_LHARM;
     return (b % 7u == 1u || b % 7u == 2u) ? id + mesh_patch_base() : id;
 }
 static uint32_t mesh_pos(uint32_t id)              /* the ID's value as a fader position, 0 .. 127 */

@@ -691,6 +691,36 @@ int main(int argc, char **argv)
     }
     tap(BT_FB);
 #if SMK_MESH_BUILD
+    /* bank A follows HOME's lanes (the owner, 2026-12-06): faders 1 and 2 the units in ORDER; after ORDER flips, fader 1
+     * picks up its new unit's level (no jump) */
+    {
+        int16_t v0, h0;
+        uint32_t fr0 = fm1_in.frames, fb0 = smk_fbank;
+        fm1_in.frames = 1000u;                           /* (the host counts no input frames: past the settling) */
+        smk_fbank = 0;
+        mesh_v[MID_ORDER] = 0;
+        mesh_set(MID_LVOC, 110), mesh_set(MID_LHARM, 20);
+        idle(2);
+        fader(0, 108), fader(0, 110);                    /* (fader 1 live on VOC) */
+        check(mesh_fb_id(0, 0) == MID_LVOC && mesh_fb_id(0, 1) == MID_LHARM, "bank A, VOC > HARM: fader 1 VOC, 2 HARM");
+        mesh_v[MID_ORDER] = 1;
+        idle(2);
+        check(mesh_fb_id(0, 0) == MID_LHARM && mesh_fb_id(0, 1) == MID_LVOC, "bank A, HARM > VOC: fader 1 HARM, 2 VOC");
+        h0 = (int16_t)mesh_get(MID_LHARM), v0 = (int16_t)mesh_get(MID_LVOC);
+        fader(0, 100);                                   /* (far from HARM's 20: waits to pick up) */
+        check(mesh_get(MID_LHARM) == h0 && mesh_get(MID_LVOC) == v0, "bank A after ORDER: fader 1 away from HARM's level moves nothing");
+        fader(0, 21), fader(0, 40);
+        check(mesh_get(MID_LHARM) > 30 && mesh_get(MID_LVOC) == v0, "bank A after ORDER: fader 1 picks HARM up, VOC untouched");
+        mesh_v[MID_ORDER] = 0;
+        if (fb_shown())                                  /* (the moves put the FADER BANK screen up; no time-out, by
+                                                         * design: FADER BANK again closes it) */
+            tap(BT_FB);
+        idle(2);
+        check(!fb_shown(), "bank A test: FADER BANK closes the screen the faders opened");
+        fm1_in.frames = fr0, smk_fbank = fb0, smk_flive = 0;   /* (the tests after this one as they ran before) */
+        mesh_set(MID_LHARM, 100), mesh_set(MID_LVOC, 100);
+        idle(2);
+    }
     /* the kept pages (mesh-ui-spec.md 1a: restyled): ARP's two, a knob turned; GLOBAL's every page; PERFORM (lane 4,
      * a second tap); the layers held: GLOBE, NOTE REPEAT, SCALE */
     /* the ARP's pages (§12.3): every one with a chord held, K5-K8 turned; the styles' previews; GATE's pads; PLAYED */
