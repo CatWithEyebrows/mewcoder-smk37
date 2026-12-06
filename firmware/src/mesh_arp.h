@@ -468,6 +468,9 @@ static void ma_key(track_t *t, uint32_t note, uint32_t vel, int on)
     if (on && mar[l].cap == 1u) {                           /* the first key: the capture starts */
         mar[l].cap = 2, mar[l].ct = 0, mal[l].pn = 0;
         t->p[P_AMODE] = 0;                                  /* (capturing: the keys sound as played, not through the arp) */
+        t->p[P_AHOLD] = 0;                                  /* (.. and not latched: with HOLD on, KBD HOLD (seq.c kh_on)
+                                                             * kept every release from input_off, so no note ended and
+                                                             * each ran to the pattern's end: the owner, 2026-12-06) */
     }
     if (mar[l].cap != 2u)
         return;
@@ -518,7 +521,7 @@ static void ma_tick(track_t *t, uint32_t adv)
     if (t == &trk[0])
         ma_voice_block(adv);                                /* (track 1 ticks first: arp_tick's order) */
     t->p[P_AMODE] = (int16_t)(L->v[MA_SRC] && mar[l].cap != 2u ? AM_UP : 0);   /* (the keys to the arp, ARP's light) */
-    t->p[P_AHOLD] = L->v[MA_HOLD], t->p[P_AORDER] = L->v[MA_ORDER];
+    t->p[P_AHOLD] = mar[l].cap == 2u ? 0 : L->v[MA_HOLD], t->p[P_AORDER] = L->v[MA_ORDER];   /* (PLAYED's capture: no latch) */
     for (i = 0; i < 4u; i++)                                /* the notes' ends */
         if (mar[l].note[i]) {
             if (mar[l].off[i] <= adv)

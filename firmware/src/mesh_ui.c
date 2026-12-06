@@ -585,7 +585,9 @@ static void mesh_buttons(uint32_t *pressed, uint32_t *home)
             *pressed &= ~ab;
             mz.arp_dn = 1, mz.arp_t0 = fm1_ms;
         }
-        if (mz.arp_dn == 1u && ad && fm1_ms - mz.arp_t0 >= 500u) {
+        if (mz.arp_dn == 1u && fm1_ms - mz.arp_t0 >= 500u) {   /* (held 500 ms: HOLD, whether the pass sees it still down
+                                                         * or only its release: a release seen first read as a tap, and a
+                                                         * tap on the ARP page closed it to HOME: the owner, 2026-12-06) */
             ma_lane_t *L = &mal[mesh_arp_lane()];
             mz.arp_dn = 2;
             L->v[MA_HOLD] = (int16_t)!L->v[MA_HOLD];
@@ -856,6 +858,23 @@ static void mz_headc(const char *t, const char *r, uint16_t c)
     }
     if (r)
         cv_text(236 - text_w(&FONT_S, r), 1, &FONT_S, r, TE_G3);
+    mesh_hold_badge(t && t[0] ? text_w(&FONT_M, t) + 10 : 0, r ? 236 - text_w(&FONT_S, r) : 240);
+}
+/* ARP HOLD for the selected lane (MS / HARM), always in sight: a tile in the lane's colour on, grey off; centred
+ * between the title and the context, at the screen's middle when it fits there; left out where it cannot fit */
+static void mesh_hold_badge(int32_t l, int32_t r)
+{
+    uint32_t al = mesh_arp_lane();
+    int on = mal[al].v[MA_HOLD] != 0;
+    int32_t w = text_w(&FONT_S, "HOLD") + 10, x = 120 - w / 2;
+    if (x < l + 6)
+        x = l + 6;
+    if (x + w > r - 6)
+        x = r - 6 - w;
+    if (x < l + 6)
+        return;
+    cv_rect(x, 2, w, 16, on ? mz_lc(al ? LN_HARM : LN_MS, 100) : TE_G1);
+    cv_text(x + 5, 1, &FONT_S, "HOLD", on ? C_BLACK : TE_G3);
 }
 static void mz_head(const char *t, const char *r) { mz_headc(t, r, TE_G4); }
 /* a lane's meter (the mockup's bar: the lane's output, 32 .. 176) and its LEVEL (186 .. 236) */
@@ -1155,18 +1174,50 @@ static void mz_arp_pic(int32_t y)
         lst[0] = 60, lst[1] = 64, lst[2] = 67, n = 3;
         info = "NO KEYS: SHOWN ON C E G";
     }
-    if (L->v[MA_SRC] == MAS_PLAYED) {                   /* PLAYED: the captured pattern, its notes by their places */
-        uint32_t pl = L->plen ? L->plen : 1u, mr = 1;
+    if (L->v[MA_SRC] == MAS_PLAYED) {                   /* PLAYED: the captured pattern, its notes by their places;
+                                                         * ARMED and CAPTURING drawn apart (the owner, 2026-12-06: armed
+                                                         * looked like recording): ARMED a flashing REC tile, nothing
+                                                         * captured yet; CAPTURING red, the bar counting, the notes as
+                                                         * they are played (a held note to now) */
+        uint32_t cap = mar[l].cap, mlen = (uint32_t)clamp(ma_mlen, 1, 16), pl = cap == 2u ? mlen * 192u : L->plen ? L->plen : 1u;
+        uint32_t now = cap == 2u ? mar[l].ct / MA_TICK : 0u, mr = 1, blink = (fm1_ms / 400u) & 1u;
+        uint16_t red = RGB(235, 60, 70);
+        if (cap == 1u) {
+            cv_rect(x0, y, 224, h, blink ? RGB(110, 24, 34) : TE_G1);
+            mz_ctext(x0, 224, y + h / 2 - 9, &FONT_M, "ARMED: PLAY TO START", blink ? C_WHITE : red);
+            cv_text(x0, y + h + 6, &FONT_S, "FIRST KEY STARTS IT  REC: CANCEL", red);
+            return;
+        }
         for (i = 0; i < L->pn; i++)
             mr = L->ev[i].rank + 1u > mr ? L->ev[i].rank + 1u : mr;
-        cv_rect(x0, y, 224, h, TE_G1);
+        cv_rect(x0, y, 224, h, cap == 2u ? RGB(52, 20, 26) : TE_G1);
+        if (cap == 2u) {                                /* (capturing: the notes' heights by pitch, ranks come at the end) */
+            uint32_t lo = 127, hi = 0;
+            for (i = 0; i < L->pn; i++)
+                lo = mar[l].capn[i] < lo ? mar[l].capn[i] : lo, hi = mar[l].capn[i] > hi ? mar[l].capn[i] : hi;
+            for (i = 0; i < L->pn; i++) {
+                uint32_t len = L->ev[i].len ? L->ev[i].len : (now > L->ev[i].at ? now - L->ev[i].at : 1u);
+                int32_t x = x0 + (int32_t)((uint32_t)L->ev[i].at * 224u / pl), ww = (int32_t)(len * 224u / pl);
+                int32_t yy = y + h - 6 - (int32_t)((uint32_t)(mar[l].capn[i] - lo) * (uint32_t)(h - 8) / (hi > lo ? hi - lo : 1u));
+                cv_rect(x, yy, ww < 2 ? 2 : ww, 5, c);
+            }
+            cv_rect(x0 + (int32_t)((now % pl) * 224u / pl), y, 1, h, red);   /* (where the capture is) */
+            {
+                char b[24];
+                str_cpy(b, "CAPTURING  BAR ", 24);
+                fmt_int(b + str_len(b), (int32_t)(now / 192u + 1u));
+                str_cpy(b + str_len(b), " / ", 4);
+                fmt_int(b + str_len(b), (int32_t)mlen);
+                cv_text(x0, y + h + 6, &FONT_S, b, red);
+            }
+            return;
+        }
         for (i = 0; i < L->pn && L->plen; i++) {
             int32_t x = x0 + (int32_t)((uint32_t)L->ev[i].at * 224u / pl), ww = (int32_t)((uint32_t)L->ev[i].len * 224u / pl);
             int32_t yy = y + h - 6 - (int32_t)(L->ev[i].rank * (uint32_t)(h - 8) / (mr > 1u ? mr - 1u : 1u));
             cv_rect(x, yy, ww < 2 ? 2 : ww, 5, c);
         }
-        cv_text(x0, y + h + 6, &FONT_S, mar[l].cap == 2u ? "CAPTURING: PLAY ON" : mar[l].cap ? "ARMED: THE FIRST KEY STARTS" :
-                L->pn ? "ANY CHORD PLAYS IT  REC: AGAIN" : "REC: CAPTURE OVER THE MOTION", mar[l].cap ? TE_COL[3] : TE_G3);
+        cv_text(x0, y + h + 6, &FONT_S, L->pn ? "ANY CHORD PLAYS IT  REC: AGAIN" : "REC: CAPTURE OVER THE MOTION", TE_G3);
         return;
     }
     mz_apv = *L;
@@ -1731,6 +1782,7 @@ static uint32_t mz_sig(void)
     }
     for (k = MID_VOCON; k <= MID_ORDER; k++)
         s = s * 31u + (uint32_t)mesh_v[k];
+    s = s * 31u + (uint32_t)mal[mesh_arp_lane()].v[MA_HOLD] * 7u + mesh_arp_lane();   /* (the header's HOLD badge) */
     if (mz.scr == MZ_FX)                                /* (the FX pages: the page, the picture's inputs) */
         s = s * 31u + mz.fxp * 7u + (uint32_t)stg.mode * 13u + (uint32_t)stg.rate * 17u + (uint32_t)stg.lim * 19u;
     if (mz.scr == MZ_ARP) {                             /* (the ARP: the lane's values, its bars, the notes, the step) */
@@ -1743,6 +1795,8 @@ static uint32_t mz_sig(void)
             s = s * 31u + TSEL->held[k];
         if (mar[l].started)
             s = s * 31u + mar[l].step % 16u;
+        if (mar[l].cap)                                 /* (ARMED's flash, CAPTURING's line and bar: they move) */
+            s = s * 31u + (fm1_ms / 400u & 1u) + (mar[l].cap == 2u ? mar[l].ct / MA_TICK / 6u * 2u : 0u);
     }
     if (mz.scr == MZ_HOME) {
         mtr_update();

@@ -1081,6 +1081,9 @@ UI_SMALL static void draw_menu(void)
         str_cpy(t + str_len(t), "/", 2);
         fmt_int(t + str_len(t), MS_COUNT);
         cv_text(236 - text_w(&FONT_S, t), 1, &FONT_S, t, MESH_SEL(TE_G3, C_GRAY));
+#if SMK_MESH_BUILD
+        mesh_hold_badge(text_w(&FONT_M, "SETUP") + 10, 236 - text_w(&FONT_S, t));   /* (ARP HOLD, always in sight) */
+#endif
     }
     cv_blit(0, Y_HEAD);
     lcd_fill(0, H_HEAD, 240, 1, C_LINE);

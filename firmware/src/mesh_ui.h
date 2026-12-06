@@ -16,6 +16,8 @@ static int mesh_kept_draw(void);
 static void mesh_punch_draw(void);
 static int mesh_punch_leds(void);                /* the punch pages' pad lights (0: not up) */               /* the punch pages (FX held / PERFORM): the effects, page 2 */                 /* the kept pages (ARP, SCALE, GLOBAL ...) in the Mesh look: 0 not one */
 static void mesh_buttons(uint32_t *pressed, uint32_t *home);
+static void mesh_hold_badge(int32_t l, int32_t r);   /* the selected lane's ARP HOLD, centred in the header's gap
+                                                 * l .. r (the pages, the menu: the owner, 2026-12-06) */
 static uint32_t mesh_ly_used;                    /* layer buttons the shell used this press (ui_input.c layers_input: no tap) */
 static void mesh_knobs(void);
 static void mesh_perf_knobs(void);

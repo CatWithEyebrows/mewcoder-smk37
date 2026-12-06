@@ -521,6 +521,37 @@ static void arp_test(void)
         }
         check(first == 65u && seen[0] && seen[1] && seen[2], "arp: PLAYED replays the phrase on a new chord (F, then D, then A)");
     }
+    {   /* PLAYED with HOLD on, through the keys (seq.c input_on / input_off): HOLD latched the capture's keys (KBD HOLD),
+         * so no release reached it and every note ran to the pattern's end (the owner, 2026-12-06) */
+        track_t *t = &trk[VOC_TRK];
+        uint32_t l0, l1;
+        int16_t mlen0 = mesh_v[MID_MLEN];
+        static track_t keep;                             /* (the state the tests after this one run on: kept whole) */
+        static ma_lane_t keepl;
+        static uint8_t keepr[sizeof mar[0]];
+        keep = *t, keepl = mal[0], memcpy(keepr, &mar[0], sizeof keepr);
+        mal[0].v[MA_SRC] = MAS_PLAYED, mal[0].v[MA_HOLD] = 1, mal[0].v[MA_PQUANT] = 0;
+        mesh_v[MID_MLEN] = 1;                            /* (ms_pins copies it to ma_mlen every block) */
+        t->nheld = 0, t->arp_phys = 0;
+        host_ms(20);
+        mar[0].cap = 1;
+        input_on(t, 64, 90);
+        host_ms(100);
+        input_off(t, 64);
+        host_ms(100);
+        input_on(t, 67, 90);
+        host_ms(50);
+        input_off(t, 67);
+        l0 = mal[0].ev[0].len, l1 = mal[0].ev[1].len;
+        printf("arp: PLAYED with HOLD: %u notes, lengths %u %u (ticks; a bar 192)\n", mal[0].pn, l0, l1);
+        check(mar[0].cap == 2u && mal[0].pn == 2u && l0 >= 6u && l0 <= 14u && l1 >= 3u && l1 <= 8u,
+              "arp: PLAYED with HOLD on: each note's release captured (no note runs to the end)");
+        host_ms(2100);                                   /* (the bar runs out: the capture ends) */
+        check(mar[0].cap == 0u && mal[0].plen == 192u && mal[0].ev[0].len == l0,
+              "arp: PLAYED with HOLD on: the capture ends at the motion's length, the lengths kept");
+        mesh_v[MID_MLEN] = mlen0;
+        *t = keep, mal[0] = keepl, memcpy(&mar[0], keepr, sizeof keepr);
+    }
     {   /* GATE VOICE: shut with no voice in, open while one comes */
         uint32_t a0, a1, s0;
         mal[0].v[MA_SRC] = MAS_ARP, mal[0].v[MA_GSRC] = MGS_VOICE;
@@ -655,8 +686,38 @@ int main(int argc, char **argv)
         tap(BT_REC);
         check(mar[0].cap == 1u && !rec_wait && !song.rec && !song.playing, "ARP page, PLAYED: REC arms the capture (not recording)");
         shot("arp-played-armed");
+        input_on(t, 64, 90);                             /* (the first key: CAPTURING, the bar counting) */
+        host_ms(300);
+        input_on(t, 67, 90);
+        host_ms(200);
+        input_off(t, 64);
+        idle(2);
+        idle(200);
+        check(mar[0].cap == 2u, "ARP page, PLAYED: the first key starts the capture");
+        shot("arp-played-capturing");
+        input_off(t, 67);
         mar[0].cap = 0;
         ma_defaults(0);
+        /* ARP held for HOLD (the owner, 2026-12-06: sometimes it went to HOME): decided by the time held, a pass
+         * skipped or not; a short press still closes the page */
+        {
+            int16_t h0 = mal[0].v[MA_HOLD];
+            press(BT_ARP);
+            host_ms(600);                                /* (no pass while it is held: only the release seen) */
+            release(BT_ARP);
+            check(mz.scr == MZ_ARP && mal[0].v[MA_HOLD] != h0, "ARP held 600 ms, only its release seen: HOLD toggled, the page kept");
+            idle(200);                                   /* (the message gone: the header's HOLD badge in sight) */
+            shot("arp-hold-badge-on");
+            press(BT_ARP);
+            idle(40);                                    /* (held ~640 ms, every pass seen) */
+            release(BT_ARP);
+            check(mz.scr == MZ_ARP && mal[0].v[MA_HOLD] == h0, "ARP held 640 ms, every pass seen: HOLD toggled back once, the page kept");
+            press(BT_ARP);
+            host_ms(450);                                /* (~466 ms: under the hold) */
+            release(BT_ARP);
+            check(mz.scr == MZ_HOME && mal[0].v[MA_HOLD] == h0, "ARP pressed ~470 ms: a tap, the page closed, HOLD unchanged");
+            tap(BT_ARP);
+        }
         t->nheld = 0;
         tap(BT_ARP);
         check(mz.scr == MZ_HOME, "ARP tapped again closes its pages");
