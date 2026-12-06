@@ -1002,6 +1002,37 @@ int main(int argc, char **argv)
         shot("faderbank-F-trims");
         tap(BT_FB);
         idle(2);
+        /* item 16 (the owner's "split" inputs were both VOICE > BOTH UNITS): HOME shows which inputs each unit hears,
+         * the INPUT menu's guide says when two inputs share one */
+        {
+            int16_t pair = mesh_v[MID_INPAIR];
+            uint16_t gc;
+            int ok1, ok2, ok3;
+            mesh_v[MID_INPAIR] = 0;
+            mesh_v[MID_VOCON] = mesh_v[MID_HARMON] = 1, mesh_v[MID_CHAIN] = 1, mesh_v[MID_ORDER] = 0;
+            mz_units_apply();
+            voc_inl = VR_T3, voc_inr = VR_HARM;
+            idle(5);
+            ok1 = mesh_unit_in(0) == 1u && mesh_unit_in(1) == 2u && !strcmp(mi_guide(MI_VINL, 1), "VOCODER") &&
+                  !strcmp(mi_guide(MI_VINR, 1), "HARMONISER");
+            shot("home-inputs-split");
+            voc_inl = voc_inr = VR_VOX;
+            idle(5);
+            ok2 = mesh_unit_in(0) == 3u && mesh_unit_in(1) == 3u && !strcmp(mi_guide(MI_VINL, 0), "BOTH HEAR") &&
+                  !strcmp(mi_guide(MI_VINR, 1), "IN 1 + IN 2");
+            shot("home-inputs-both");
+            voc_inl = VR_VOX, voc_inr = VR_T3;
+            idle(5);
+            ok3 = mesh_unit_in(0) == 3u && mesh_unit_in(1) == 1u && !strcmp(mi_guide(MI_VINR, 0), "VOC HEARS");
+            (void)gc;
+            printf("mesh: inputs: split %d, both %d, shared VOC %d (guide '%s' '%s')\n", ok1, ok2, ok3, mi_guide(MI_VINR, 0),
+                   mi_guide(MI_VINR, 1));
+            check(ok1 && ok2 && ok3, "item 16: HOME and the INPUT guide show which inputs each unit hears");
+            voc_inl = voc_inr = VR_VOX, mesh_v[MID_INPAIR] = pair;
+            mesh_v[MID_VOCON] = 1, mesh_v[MID_HARMON] = 0, mesh_v[MID_CHAIN] = 0;
+            mz_units_apply();
+            idle(5);
+        }
         host_feed = 0;
         /* the LINE filters an input (the owner, 2026-12-06: "cutoff does nothing, sweep is mainly volume"): IN 1 + 2
          * to the LINE (track 2), PATH FILTER; the output with the LPF shut and open, the HPF open and shut */

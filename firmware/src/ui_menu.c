@@ -384,6 +384,12 @@ UI_SMALL static const char *mi_guide(uint32_t i, uint32_t line)
         int von = mesh_fl(MF_VOCON) != 0, hon = mesh_fl(MF_HARMON) != 0;
         if (i == MI_VINR && mesh_fl(MF_INPAIR))
             return line ? "AS IN 1" : "STEREO:";
+        {                                               /* (two inputs to one unit: it hears them mixed; item 16) */
+            uint32_t sh = mesh_dest(voc_inl) & mesh_dest(voc_inr);
+            if (sh)
+                return line ? "IN 1 + IN 2" : sh == 3u ? "BOTH HEAR" : sh & 1u ? "VOC HEARS" : sh & 2u ? "HARM HEARS"
+                                                                                                  : "LINE HEARS";
+        }
         if (r == VR_VOX)
             return !line ? "VOICE TO" : von && hon ? (mesh_fl(MF_CHAIN) ? "BOTH UNITS" : mesh_fl(MF_ORDER) ? "HARM, CHAIN"
                                                                                                          : "VOC, CHAIN")

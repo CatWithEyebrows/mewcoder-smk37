@@ -184,6 +184,20 @@ static uint16_t uin_pk[2];
                        (VOC_ROUTE(voc_inl) == VR_T1 + (k) || VOC_ROUTE(voc_inr) == VR_T1 + (k)))
 #endif
 #define VOC_EXT_CARR (VOC_ROUTE(voc_inl) == VR_CARR || VOC_ROUTE(voc_inr) == VR_CARR)
+#if SMK_MESH_BUILD
+/* which units a route reaches (ROADMAP item 16, input routing made plain): bit 0 the vocoder, 1 the harmoniser, 2 the
+ * LINE; and which inputs a unit hears (bit 0 IN 1, bit 1 IN 2): HOME's lanes, the INPUT menu's guide */
+static uint32_t mesh_dest(uint32_t r)
+{
+    r = VOC_ROUTE(r);
+    return r == VR_VOX ? 3u : r == VR_T3 ? 1u : r == VR_HARM ? 2u : r == VR_T2 ? 4u : 0u;
+}
+static uint32_t mesh_unit_in(uint32_t u)
+{
+    uint32_t b = 1u << u;
+    return ((mesh_dest(voc_inl) & b) ? 1u : 0u) | ((mesh_dest(voc_inr) & b) ? 2u : 0u);
+}
+#endif
 /* the units the SETUP turns off (fx.c voc_setup_block): want at once (no new notes there: voice.c trk_note_on; their
  * notes released), skip once their release has had VOC_SKIP_WAIT blocks (~0.4 s); bit k track k, bit NPART the drums */
 static uint8_t voc_skip, voc_skip_want, voc_skip_su;   /* (voc_skip_su: the SETUP's own part of voc_skip_want) */

@@ -960,6 +960,11 @@ static void mz_home_paint(void)
                 cv_text(x, y, &FONT_S, st, sel ? C_WHITE : TE_G3);
                 if (both && !mesh_v[MID_CHAIN] && ((ln == LN_VOC) == (mesh_v[MID_ORDER] == 0)))
                     cv_text(x + text_w(&FONT_S, st) + 8, y, &FONT_S, "> 2", TE_G3);   /* (the head: into lane 2) */
+                {                                       /* (the inputs it hears, right: item 16; none, amber) */
+                    uint32_t ui_ = mesh_unit_in(ln == LN_VOC ? 0u : 1u);
+                    const char *is = ui_ == 3u ? "IN 1+2" : ui_ == 2u ? "IN 2" : ui_ ? "IN 1" : "NO IN";
+                    cv_text(236 - text_w(&FONT_S, is), y, &FONT_S, is, ui_ ? (sel ? C_WHITE : TE_G3) : C_AMB);
+                }
                 mz_meter(y + 21, ln == LN_VOC ? msd.vpk : trk[0].peak, ln == LN_VOC ? MID_LVOC : MID_LHARM, c);
             }
             if (pos == 0u && both && !mesh_v[MID_CHAIN]) {   /* (the chain's flow: lane 1 into lane 2) */
@@ -975,11 +980,12 @@ static void mz_home_paint(void)
             cv_text(x, y, &FONT_S, "+ LINE", mz.line ? MZ_LINE_C : TE_G3);
             mz_meter(y + 21, msd.pk, MID_LMS, c);       /* (the dry MS voice: fx.c) */
             mtr_update();
-            lv = mtr_lv[ch], pk = mtr_pk[ch];
+            lv = li ? mtr_lv[ch] : 0u, pk = li ? mtr_pk[ch] : 0u;   /* (no input to the LINE: an empty bar) */
             cv_text(32, y + 27, &FONT_M, li == 3u ? "IN *" : li ? (ch ? "IN 2" : "IN 1") : "--", MZ_LINE_C);
             cv_rect(70, y + 33, 106, 6, TE_G1);
             cv_rect(70, y + 33, (int32_t)(lv * 106u / MTR_W), 6, MZ_LINE_C);
-            cv_rect(70 + (int32_t)(pk * 106u / MTR_W), y + 32, 2, 8, C_WHITE);   /* (the peak hold) */
+            if (pk)
+                cv_rect(70 + (int32_t)(pk * 106u / MTR_W), y + 32, 2, 8, C_WHITE);   /* (the peak hold) */
         } else {
             cv_text(x, y, &FONT_S, punch.hold ? "PUNCH" : "PUNCH MOTION", sel ? C_WHITE : TE_G3);
             cv_rect(32, y + 21, 144, 6, TE_G1);
@@ -1810,6 +1816,7 @@ static uint32_t mz_sig(void)
     }
     for (k = MID_VOCON; k <= MID_ORDER; k++)
         s = s * 31u + (uint32_t)mesh_v[k];
+    s = s * 31u + mesh_unit_in(0) * 5u + mesh_unit_in(1) * 7u + mesh_line_in() * 11u;   /* (the lanes' inputs: item 16) */
     s = s * 31u + (uint32_t)mal[mesh_arp_lane()].v[MA_HOLD] * 7u + mesh_arp_lane();   /* (the header's HOLD badge) */
     if (mz.scr == MZ_FX)                                /* (the FX pages: the page, the picture's inputs) */
         s = s * 31u + mz.fxp * 7u + (uint32_t)stg.mode * 13u + (uint32_t)stg.rate * 17u + (uint32_t)stg.lim * 19u;
