@@ -351,6 +351,35 @@ static void fb_meters(uint32_t full)
     }
 }
 #endif
+#if SMK_MESH_BUILD && SMK_UAC_IN_PROBE
+/* bank F's TRIMs (ROADMAP item 15; the owner, 2026-12-06: "we need to see the input signal when setting the trim"):
+ * under faders 1 and 2, each side's input after its TRIM, as INPUT's meter (ui_menu.c mtr_*): green to -12 dBFS, amber
+ * to -3, red above; the peak held; a white tick at -10, the level to aim for. Drawn alone, a row when it changes */
+#define FBT_W 228
+static uint8_t fbt_st[2][2] = {{0xFFu, 0xFFu}, {0xFFu, 0xFFu}};
+static void fb_trims(uint32_t full)
+{
+    uint32_t c;
+    mtr_update();
+    for (c = 0; c < 2u; c++) {
+        int32_t lv = mtr_lv[c] * FBT_W / MTR_W, pk = mtr_pk[c] * FBT_W / MTR_W, g = (MTR_W - 24) * FBT_W / MTR_W,
+                a = (MTR_W - 6) * FBT_W / MTR_W, aim = (MTR_W - 20) * FBT_W / MTR_W;
+        if (!full && fbt_st[c][0] == mtr_lv[c] && fbt_st[c][1] == mtr_pk[c])
+            continue;
+        fbt_st[c][0] = mtr_lv[c], fbt_st[c][1] = mtr_pk[c];
+        cv_begin(FBT_W, 4, TE_G1);
+        cv_rect(0, 0, lv < g ? lv : g, 4, RGB(70, 210, 100));
+        if (lv > g)
+            cv_rect(g, 0, (lv < a ? lv : a) - g, 4, RGB(255, 190, 0));
+        if (lv > a)
+            cv_rect(a, 0, lv - a, 4, RGB(255, 60, 60));
+        cv_rect(aim, 0, 1, 4, C_WHITE);               /* (-10 dBFS: aim here) */
+        if (pk > 1)
+            cv_rect(pk - 2, 0, 2, 4, pk > a ? RGB(255, 60, 60) : pk > g ? RGB(255, 190, 0) : RGB(70, 210, 100));
+        cv_blit(6, 86u + c * 38u + 18u);               /* (the row's: between its name and its bar) */
+    }
+}
+#endif
 static void fb_draw(void)
 {
     static uint32_t shown;
@@ -380,6 +409,10 @@ static void fb_draw(void)
                                                     * tracks take it, as engines and routes change) */
 #endif
     if (!ui.force && sig == shown) {
+#if SMK_MESH_BUILD && SMK_UAC_IN_PROBE
+        if (b == 5u)
+            fb_trims(0);                               /* (bank F: the inputs' meters, as they come in) */
+#endif
 #if SMK_UAC_IN_PROBE && SMK_HARM_BUILD
         if (b == 6u && !SMK_MESH_BUILD)
             fb_meters(0);                              /* (bank G: the lanes' meters, as they play) */
@@ -505,5 +538,9 @@ static void fb_draw(void)
 #if SMK_UAC_IN_PROBE && SMK_HARM_BUILD
     if (b == 6u && !SMK_MESH_BUILD)
         fb_meters(1);                                  /* (over the rows just drawn) */
+#endif
+#if SMK_MESH_BUILD && SMK_UAC_IN_PROBE
+    if (b == 5u)
+        fb_trims(1);
 #endif
 }

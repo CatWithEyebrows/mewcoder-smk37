@@ -994,6 +994,14 @@ int main(int argc, char **argv)
             check(ok1 && ok2 && ok3 && a == 0 && b == 90 && c == 77 && mprj.rsv == MPRJ_REV,
                   "item 14: an older project: VOC on, MS 0 (no dry voice added); VOC off, MS at VOC's level; a new one kept");
         }
+        /* item 15: bank F, each input's level under its TRIM as the voice comes in */
+        fb_set(5);
+        idle(10);
+        printf("mesh: bank F meters: IN 1 %u (peak %u)  IN 2 %u (peak %u)\n", mtr_lv[0], mtr_pk[0], mtr_lv[1], mtr_pk[1]);
+        check(fb_open && mtr_lv[0] > 0 && mtr_lv[1] > 0, "item 15: bank F: both inputs metered under their TRIMs");
+        shot("faderbank-F-trims");
+        tap(BT_FB);
+        idle(2);
         host_feed = 0;
         /* the LINE filters an input (the owner, 2026-12-06: "cutoff does nothing, sweep is mainly volume"): IN 1 + 2
          * to the LINE (track 2), PATH FILTER; the output with the LPF shut and open, the HPF open and shut */
