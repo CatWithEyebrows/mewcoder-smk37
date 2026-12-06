@@ -178,7 +178,11 @@ static const char *vp_mval(uint32_t mi, uint16_t *c)   /* a master's value (mi_v
     str_cpy(b + str_len(b), " %", 3);
     return b;
 }
+#if SMK_MESH_BUILD
+static uint32_t vp_mdef(uint32_t mi) { return mi == VP_MI_NBL ? 20u : mi == MI_VLVL ? 4u : mi == MI_VBR || mi == MI_VDRY ? 0u : mi == MI_VTHR ? VOC_THR_DEF : VOC_HF_DEF; }
+#else
 static uint32_t vp_mdef(uint32_t mi) { return mi == VP_MI_NBL ? 20u : mi == MI_VLVL ? 4u : mi == MI_VBR || mi == MI_VDRY ? 0u : VOC_HF_DEF; }   /* (smk_vocoder.h's) */
+#endif
 static void vp_master(uint32_t mi, const char *name, int32_t s)
 {
     uint16_t c;
@@ -189,7 +193,11 @@ static void vp_master(uint32_t mi, const char *name, int32_t s)
         int32_t v = (int32_t)vpg.nzc - (s > 0 ? 5 : -5);
         vpg.nzc = (uint8_t)(v < 0 ? 0 : v > 100 ? 100 : v);
     } else {
+#if SMK_MESH_BUILD
+        mi_set(mi, mi == MI_VTHR ? s : s > 0 ? 1 : -1);  /* (THRESHOLD: 1 dB steps, accelerated in mi_set) */
+#else
         mi_set(mi, s > 0 ? 1 : -1);
+#endif
     }
     if (vp_mpos(mi) != vp.mbefore)
         vp.mmoved = 1;
@@ -669,6 +677,9 @@ static uint32_t vp_sig(void)
     h = (h ^ (voc_level | (uint32_t)voc_dry << 4 | (uint32_t)voc_hf << 8 | (uint32_t)voc_bridge << 12 |
               (uint32_t)voc_thr << 18 | (uint32_t)voc_vmode << 21 | (uint32_t)voc_pink << 23 | (uint32_t)voc_mode << 24 |
               (uint32_t)voc_norm << 26 | (uint32_t)voc_emsel << 27 | (uint32_t)vp.grp << 28)) * 16777619u;
+#if SMK_MESH_BUILD
+    h = (h ^ voc_thr) * 16777619u;                      /* (THRESHOLD's 31 values: more than its 3 bits above) */
+#endif
     h = (h ^ (vp.msg_t ? 1u : 0u) ^ (ui.msg_t ? 2u : 0u) ^ (vp.grn_t ? 4u + 8u * vp.grn_ch : 0u)) * 16777619u;
     h = (h ^ (smk_pick_down & (1u << 7 | 1u << 6))) * 16777619u;   /* (the BYPASS / VOICE pad held: K8 / K7 change) */
     h = (h ^ (vp.mt ? 1u + vp.mi * 2u + vp.mbefore * 64u + vp.mmoved * 8192u + (ui.frame & 8u) * 4096u : 0u)) * 16777619u;

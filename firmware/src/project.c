@@ -1096,6 +1096,9 @@ static void vocv_get(vocv_t *v)
 {
     v->mode = VOCV_MODE(), v->lvl = voc_level, v->dry = voc_dry, v->hf = voc_hf, v->cut = voc_cut, v->res = voc_res;
     v->vm = voc_vmode, v->pink = voc_pink, v->br = voc_bridge, v->thr = voc_thr;
+#if SMK_MESH_BUILD
+    v->thr = (uint8_t)(voc_thr | 0x80u);              /* (1 dB steps, marked: an unmarked one is the 6 dB index) */
+#endif
     v->have = 1, v->uin = (uint8_t)(uin_mode != 0u);   /* (TEST: kept as ON) */
 }
 static void vocv_put(const vocv_t *v)
@@ -1112,6 +1115,9 @@ static void vocv_put(const vocv_t *v)
     voc_cut = (uint8_t)(v->cut & 127u), voc_res = (uint8_t)(v->res & 127u);
     voc_vmode = (uint8_t)(v->vm % VV_N), voc_pink = (uint8_t)(v->pink % VOC_NOISE_N);
     voc_bridge = (uint8_t)(v->br % VOC_BR_N), voc_thr = (uint8_t)(v->thr % VOC_THR_N);
+#if SMK_MESH_BUILD
+    voc_thr = (uint8_t)(v->thr & 0x80u ? (v->thr & 0x7Fu) % VOC_THR_N : (v->thr % 6u) * 6u);   /* (a 6 dB index: its dB) */
+#endif
 }
 static void vpg_put(const vocpg_t *v)          /* a page record, its values in range */
 {

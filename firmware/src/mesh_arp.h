@@ -420,7 +420,8 @@ static uint32_t ma_notes(track_t *t, const ma_lane_t *L, uint8_t *lst)
 static uint32_t ma_vhold;
 static void ma_voice_block(uint32_t adv)                    /* (once a block, before both lanes: ma_tick on track 1) */
 {
-    static const uint16_t THR[VOC_THR_N] = {65, 130, 260, 519, 1036, 2068};   /* -54 .. -24 dBFS */
+    static const uint16_t THR[VOC_THR_N] = {                /* -54 .. -24 dBFS in 1 dB (32768 x 10^(dB/20)) */
+        65, 73, 82, 92, 104, 116, 130, 146, 164, 184, 207, 232, 260, 292, 328, 368, 413, 463, 519, 583, 654, 734, 823, 924, 1036, 1163, 1305, 1464, 1642, 1843, 2068};
     uint32_t pk = uin_apk;
     uin_apk = 0;
     if (VOC_AUDIO_ON && pk >= THR[voc_thr % VOC_THR_N])

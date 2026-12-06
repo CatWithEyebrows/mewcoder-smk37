@@ -546,7 +546,7 @@ static void pg2_knobs(void)
 #endif
 #if SMK_MESH_BUILD
 /* the punch page's own four on the printed K5-K8 (K1-K4 PERFORM's, as every Mesh page): FADE, LOOP BACK's length, RAMP's
- * grid, what the keys play (FX <-> a track) */
+ * grid, what the keys play (FX <-> the lane's sound) */
 static int32_t ly_printed(uint32_t k)
 {
     uint32_t r;
@@ -566,12 +566,10 @@ static void mesh_punch_knobs(void)
     }
     if ((s = ly_printed(6)) != 0)
         sq_grid = (uint8_t)clamp((int32_t)sq_grid + (s > 0 ? 1 : -1), 0, SQ_GRID_N - 1), ui.layer_used = 1;
-    if ((s = ly_printed(7)) != 0) {
-        int32_t pos = pk_keys ? 1 + (int32_t)(song.sel % NTRK) : 0;
-        pos = clamp(pos + (s > 0 ? 1 : -1), 0, 3);      /* (FX, T1 .. T3: no drum track) */
-        pk_keys = (uint8_t)(pos != 0);
-        if (pos)
-            track_select((uint32_t)pos - 1u);
+    if ((s = ly_printed(7)) != 0) {                     /* (FX <-> the lane's sound: the keys play the punch-ins or the
+                                                         * lane open; never a lane change, the lanes are HOME's pads:
+                                                         * the owner, 2026-12-07) */
+        pk_keys = (uint8_t)(s > 0);
         ui.layer_used = 1;
     }
 }

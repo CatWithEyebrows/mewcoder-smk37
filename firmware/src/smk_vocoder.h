@@ -242,9 +242,18 @@ static int32_t voc_br_q15(uint32_t k)    /* BRIDGE k's gain, Q15: 0 dB, 3 dB les
         g = (int32_t)(((int64_t)g * 23198) >> 15);       /* -3 dB */
     return g;
 }
-static uint8_t voc_thr = 2;              /* SILENCE > THRESHOLD: VOC_THR_DB[]; the speech / pause detector's */
+#if SMK_MESH_BUILD                        /* SILENCE > THRESHOLD in 1 dB steps, -54 .. -24 dB (the owner, 2026-12-07: "large
+                                          * jumps" in 6 dB) */
+#define VOC_THR_N 31u
+#define VOC_THR_DEF 12u                  /* (-42 dB) */
+#define VOC_THR_DBV(t) (-54 + (int32_t)((t) % VOC_THR_N))
+#else
 #define VOC_THR_N 6u
+#define VOC_THR_DEF 2u
 static const int8_t VOC_THR_DB[VOC_THR_N] = {-54, -48, -42, -36, -30, -24};
+#define VOC_THR_DBV(t) VOC_THR_DB[(t) % VOC_THR_N]
+#endif
+static uint8_t voc_thr = VOC_THR_DEF;    /* SILENCE > THRESHOLD: VOC_THR_DBV(); the speech / pause detector's */
 /* BRIDGE TONE (the owner's, beyond the VSM201; smk37-devtools vocoder-ui-spec.md §7a): in a pause each band carries
  * the input's own envelope (COLOUR) and the bridge (BRIDGE, tilted per band: TILT), added (SUM) or the larger (FILL) */
 static uint8_t voc_tilt = VOC_TILT_FLAT + 2u;   /* TILT: VOC_TILT_Q12[], -3 .. +3 dB an octave (default +1.0) */
@@ -567,7 +576,7 @@ static void VOC_HOT voc_analyse(uint32_t n)
         voc_ab[voc_aw].unvoiced = (uint8_t)!voa.voiced;
     }
     {   /* the pause value: the level in dB (Q8; full scale 2^19), full below THRESHOLD, 0 from 24 dB above it */
-        int32_t thr = VOC_THR_DB[voc_thr % VOC_THR_N] * 256, p;
+        int32_t thr = VOC_THR_DBV(voc_thr) * 256, p;
         int32_t db = voa.envs > 0 ? ((voc_log2_q8((uint32_t)voa.envs) - 19 * 256) * 1541) >> 8 : -120 * 256;
         p = db <= thr ? 32767 : db >= thr + 24 * 256 ? 0 : (int32_t)(((int64_t)(thr + 24 * 256 - db) * 32767) / (24 * 256));
         if (voc_brmode) {                                /* FOLLOW: the pause value at the bands' times (no hole) */

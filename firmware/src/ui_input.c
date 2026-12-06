@@ -559,8 +559,15 @@ UI_SMALL static void ui_leds(void)
  * to correct never jumps. Ranges of 16 values or fewer, and lists of names (callers pass 0), never accelerate.
  * MENU > SCREEN > KNOB ACCEL OFF: one value a detent everywhere. (Before 2.7: x3 or x6 at once past 60 ms a detent.)
  * ui.enc_t[role]: bits 0..23 the ms of its last read, bit 24 its direction (+1), 25..31 its ms per detent (127 slow) */
+#if SMK_MESH_BUILD                       /* Mesh: more sensitive ("lots and lots of turning" for CUTOFF, SWEEP: the owner,
+                                          * 2026-12-07): fast from 100 ms a detent, 200 / ms -> 40 ms x5, 20 ms x10, 12 ms
+                                          * x16; a slow turn still one value a detent (mesh-ui-spec.md §2a) */
+#define ACC_GAP 100u
+#define ACC_RATE 200u
+#else
 #define ACC_GAP 60u
 #define ACC_RATE 80u
+#endif
 UI_SMALL static int32_t accel(uint32_t role, int32_t s, int32_t range)
 {
     uint32_t now = fm1_ms & 0xFFFFFFu, st = ui.enc_t[role], up = s > 0, pi = st >> 25, a, i, m = 1;
@@ -1838,7 +1845,9 @@ UI_SMALL static void ui_input(void)
         pick_open_tmp();                                /* the pad picker, a few seconds, at this sound's page */
 #endif
     }
-    if ((s = panel_enc(EN_ALGO)) != 0 && !ft_on)     /* ALGORITHM: the selected track, on every page (not in a take) */
+    if ((s = panel_enc(EN_ALGO)) != 0 && !ft_on && !SMK_MESH_BUILD)   /* ALGORITHM: the selected track, on every page (not
+                                                         * in a take; Mesh: never, the lanes are HOME's pads; the
+                                                         * owner, 2026-12-07) */
         track_select((uint32_t)clamp((int32_t)song.sel + (s > 0 ? 1 : -1), 0, NTRK - 1));
     if (vis_shown() && !rec_wait && !ft_on) {           /* the visualiser: SELECT its style; KNOB 1..4 (the TRACKS
                                                          * screen's, out of sight) do nothing */

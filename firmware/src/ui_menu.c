@@ -781,7 +781,7 @@ UI_SMALL static const char *mi_value(uint32_t i, uint16_t *c)
     }
     case MI_VTHR: {                                   /* the speech / pause detector's threshold (dim: no bridging) */
         static char b[10];
-        int32_t db = VOC_THR_DB[voc_thr % VOC_THR_N];
+        int32_t db = VOC_THR_DBV(voc_thr);
         *c = VOC_AUDIO_ON && voc_mode % VM_N == VM_SAW && voc_bridge ? C_HI : C_DIM;
         b[0] = '-';
         fmt_int(b + 1, -db);
@@ -1609,8 +1609,13 @@ UI_SMALL static void mi_set(uint32_t i, int32_t s)
                                      : s < 0 ? (voc_bridge ? voc_bridge - 1u : 0u) : (voc_bridge + 1u) % VOC_BR_N);
         break;
     case MI_VTHR:                                      /* -54 .. -24 dB in 6 dB steps (stops at the ends); OCT+ -42 */
+#if SMK_MESH_BUILD                                     /* (Mesh: 1 dB steps, the knob accelerated) */
+        voc_thr = (uint8_t)(s ? clamp((int32_t)voc_thr + accel(EN_PRESET, s, (int32_t)VOC_THR_N - 1), 0, (int32_t)VOC_THR_N - 1)
+                              : (int32_t)VOC_THR_DEF);
+#else
         voc_thr = (uint8_t)(s > 0 ? (voc_thr + 1u < VOC_THR_N ? voc_thr + 1u : voc_thr)
                                   : s < 0 ? (voc_thr ? voc_thr - 1u : 0u) : 2u);
+#endif
         break;
     case MI_VTILT:                                     /* -3 .. +3 dB an octave (stops at the ends); OCT+ +1.0 */
         voc_tilt = (uint8_t)(s > 0 ? (voc_tilt + 1u < VOC_TILT_N ? voc_tilt + 1u : voc_tilt)

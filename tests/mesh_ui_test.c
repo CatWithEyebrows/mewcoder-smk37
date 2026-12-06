@@ -1239,8 +1239,69 @@ static void nav_test(void)
     snprintf(t, sizeof t, "12.3a: ARP: pads 9-16 the groups (MOVES %u, again %u, %u; ARP x3 %u), GATE all 16 the steps, the top row the keys", a0, a1, a2, a3);
     check(k, t);
     mesh_go(MZ_HOME), idle(4);
-    for (p = 0; p < 16u; p++)
-        (void)p;
+}
+/* K8 (the SMK layout's ALGORITHM, SLOOP's track select) never changes the lane in Mesh: lanes are HOME's pads (the
+ * owner, 2026-12-07: "it still switches lane in some menu pages"). Every screen, K8 turned both ways */
+static void k8_test(void)
+{
+    static const uint8_t B[] = {BT_SCALE, BT_CHORD, BT_GLOBE, BT_NREP, BT_ARP, BT_FX, BT_SEQ, BT_KB, BT_FB, BT_PATCH, BT_PARA};
+    char t[260], bad[200];
+    uint32_t i, p, sel0, nb = 0;
+    uint8_t kl = knob_layout;
+    knob_layout = 1, knob_layout_apply();
+    bad[0] = 0;
+    for (i = 0; i < 4u + sizeof B; i++) {
+        mesh_go(MZ_HOME), idle(2);
+        if (i < 4u)
+            pad_tap(i), pad_tap(i);                     /* (a lane's own page: a second tap) */
+        else
+            tap(B[i - 4u]);
+        idle(2);
+        sel0 = song.sel;
+        turn(7, 3), turn(7, -3), turn(7, 2);
+        idle(4);
+        if (song.sel != sel0) {
+            char w[24];
+            snprintf(w, sizeof w, " %s%u(scr %u)", i < 4u ? "lane" : "btn", i < 4u ? i : (unsigned)B[i - 4u], (unsigned)mz.scr);
+            if (str_len(bad) + str_len(w) < sizeof bad)
+                str_cpy(bad + str_len(bad), w, sizeof bad - str_len(bad));
+            nb++;
+        }
+        for (p = 0; p < 3u; p++)
+            tap(BT_PATCH), idle(1);                      /* (out of a menu / layer) */
+    }
+    knob_layout = kl, knob_layout_apply();
+    mesh_go(MZ_HOME), idle(4);
+    snprintf(t, sizeof t, "K8 never changes the lane, on every screen (%u changed it:%s)", nb, bad);
+    check(nb == 0u, t);
+}
+/* VOC > SILENCE > THRESHOLD in 1 dB steps (the owner, 2026-12-07): -54 .. -24, the text, a project's both ways, an
+ * older project's 6 dB index kept as its dB */
+static void thr_test(void)
+{
+    char t[200];
+    uint16_t c;
+    vocv_t v;
+    uint8_t k = voc_thr, ok;
+    int32_t i;
+    mi_set(MI_VTHR, 0);
+    ok = voc_thr == 12u && str_eq(mi_value(MI_VTHR, &c), "-42 DB");
+    fm1_ms += 1000u;
+    mi_set(MI_VTHR, 1);
+    ok &= voc_thr == 13u && str_eq(mi_value(MI_VTHR, &c), "-41 DB");
+    for (i = 0; i < 40; i++)
+        fm1_ms += 300u, mi_set(MI_VTHR, -1);
+    ok &= voc_thr == 0u && str_eq(mi_value(MI_VTHR, &c), "-54 DB");
+    for (i = 0; i < 40; i++)
+        fm1_ms += 300u, mi_set(MI_VTHR, 1);
+    ok &= voc_thr == 30u && str_eq(mi_value(MI_VTHR, &c), "-24 DB");
+    voc_thr = 17u, vocv_get(&v), voc_thr = 0u, vocv_put(&v);
+    ok &= voc_thr == 17u;
+    v.thr = 1u, vocv_put(&v);                           /* (an older project: index 1 = -48 dB) */
+    ok &= voc_thr == 6u && str_eq(mi_value(MI_VTHR, &c), "-48 DB");
+    snprintf(t, sizeof t, "VOC THRESHOLD: 1 dB steps -54 .. -24 (OCT+ -42), saved both ways, an older 6 dB one kept");
+    check(ok, t);
+    voc_thr = k;
 }
 static void slot_test(void)
 {
@@ -2020,6 +2081,8 @@ int main(int argc, char **argv)
         slot_test();                                     /* (items 8-9: the filter slots, the MS voice beside an external carrier) */
         outs_test();                                     /* (item 11: the stem pairs, their rings, MAIN OUT) */
         nav_test();                                      /* (5.3a, 12.3a: the MS / ARP pages' pads) */
+        k8_test();                                       /* (K8: never the lane) */
+        thr_test();                                      /* (VOC THRESHOLD: 1 dB) */
         mesh_v[MID_VOCON] = mesh_v[MID_HARMON] = 0;
         mz_units_apply();
         idle(20);
