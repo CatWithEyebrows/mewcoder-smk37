@@ -149,7 +149,8 @@ static inline void mesh_ctap(uint32_t i, int32_t x)   /* a sample of the head un
  * after its LEVEL (VOC: the vocoded voice only) at its own level, glided; its own meter. Written by track 3's render
  * (voice.c), read by its mix (fx.c) on the same core, in turn (mix_part_run) */
 static int32_t ms_dry[VOC_MAXN] __attribute__((section(".pool")));
-static struct { int32_t glv, pk, vpk; } msd __attribute__((section(".pool")));   /* (the glide; MS's and VOC's peaks) */
+static struct { int32_t glv, pk, vpk, mute; } msd __attribute__((section(".pool")));   /* (the glide; MS's and VOC's
+                                          * peaks; HOME's MS lane MUTE: the glide to nothing, item 4) */
 static int32_t ms_drylv(void);           /* (ms_voice.c: MS LEVEL, 0..127) */
 static void ms_pins(void);
 #endif

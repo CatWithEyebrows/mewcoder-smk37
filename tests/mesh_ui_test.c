@@ -843,7 +843,11 @@ int main(int argc, char **argv)
         tap(BT_RIGHT);
     }
     tap(BT_GLOBE);
-    pad_tap(3); pad_tap(3); shot("perform"); turn(4, 2); shot("perform-turned");
+    pad_tap(3); pad_tap(3); shot("perform");
+    check(padled_rgb[0] == ((uint32_t)(110u * 25u / 100u) << 16 | (uint32_t)(255u * 25u / 100u) << 8 | 0u) &&
+          padled_rgb[4] == ((uint32_t)(190u * 25u / 100u) << 16 | 0u << 8 | (uint32_t)(255u * 25u / 100u)),
+          "item 1: the punch pads in their kinds' colours (LOOP 4 orange, STUTTER cyan), 25% at rest");
+    turn(4, 2); shot("perform-turned");
     pad(5, 100); idle(4); shot("perform-pad-held"); pad(5, 0);          /* (REVERSE held) */
     tap(BT_RIGHT); shot("punch2"); turn(2, 2); pad_tap(4); shot("punch2-turned"); pad_tap(4);
     pad_tap(3); pad_tap(7); sane("punch2 no drums"); tap(BT_RIGHT); tap(BT_PATCH);
@@ -1066,6 +1070,57 @@ int main(int argc, char **argv)
                   "item 22: IN 1's route change: out of the vocoder (1.45 ms), switched silent, into the harmoniser");
             voc_inl = voc_inr = VR_VOX, mesh_v[MID_INPAIR] = pair;
             host_ms(10);
+        }
+        /* items 1-5 (the owner, 2026-12-05 / 06): HOME's pads 9-12 the lanes' meters and MUTEs (LOOP, STUTTER, REVERSE,
+         * STOP gone to the punch page), 13-16 in the knob colours, a legend while the pads are used */
+        {
+            uint32_t ln0, k, pk_ = 0;
+            int m1, m2, m3, m4, pr = 0;
+            int32_t vp, mp;
+            uint8_t c[3];
+            mesh_go(MZ_HOME);
+            idle(2);
+            mesh_v[MID_VOCON] = 1, mesh_v[MID_HARMON] = 0, mesh_v[MID_CHAIN] = mesh_v[MID_ORDER] = 0;
+            mz_units_apply();
+            idle(10);
+            trk_note_on(&trk[VOC_TRK], 57u, 100u);
+            ln0 = mz_at(0);
+            pad_tap(8), m1 = mz_muted(ln0);
+            pad_tap(8), m2 = mz_muted(ln0);
+            pad(8, 100);
+            for (k = 0; k < 40u; k++)
+                frame(), pr |= punch.req >= 0;
+            m3 = mz_muted(ln0);
+            pad(8, 0);
+            idle(2);
+            m4 = mz_muted(ln0);
+            check(ln0 == LN_VOC && m1 && !m2 && m3 && !m4 && !pr,
+                  "items 4-5: pad 9 taps lane 1's MUTE on and off; held, a momentary mute; no LOOP punch-in any more");
+            trk[VOC_TRK].p[P_LEVEL] = 100, mesh_v[MID_LMS] = 100;
+            mz_mute_set(LN_VOC, 1);
+            idle(20);
+            for (k = 0, vp = mp = 0; k < 30u; k++)
+                frame(), vp = msd.vpk > vp ? msd.vpk : vp, mp = msd.pk > mp ? msd.pk : mp;
+            m1 = vp == 0 && mp > 0;
+            shot("home-voc-muted");
+            mz_mute_set(LN_VOC, 0), mz_mute_set(LN_MS, 1);
+            idle(20);
+            for (k = 0, vp = mp = 0; k < 30u; k++)
+                frame(), vp = msd.vpk > vp ? msd.vpk : vp, mp = msd.pk > mp ? msd.pk : mp;
+            m2 = vp > 0 && mp == 0 && trk[1].p[P_MUTE];
+            printf("mesh: lane mutes: VOC muted -> MS heard %d; MS muted -> VOC heard, MS and LINE silent %d\n", m1, m2);
+            check(m1 && m2, "item 4: VOC's MUTE silences the vocoder only, MS's the dry MS voice and the LINE");
+            pad_tap(10);                                 /* (lane 3, MS: its MUTE off again, the legend up) */
+            mz_mute_set(LN_HARM, 1);
+            idle(3);
+            shot("home-legend");
+            mz_pad_rgb(12, c);
+            check(c[0] == 137u * 25u / 100u && c[1] == 180u * 25u / 100u && padled_rgb[12] == ((uint32_t)c[1] << 16 | (uint32_t)c[0] << 8 | c[2]) &&
+                  !mz_muted(LN_MS) && mz_legend_on(), "item 2: pad 13 (HALF) under K5 in its Blue, 25% at rest; the legend up");
+            idle(150);
+            check(!mz_legend_on(), "item 3: the legend gives the strip back 2 s after the last pad");
+            mz_mute_set(LN_HARM, 0), mesh_v[MID_LMS] = 0;
+            (void)pk_;
         }
         host_feed = 0;
         /* the LINE filters an input (the owner, 2026-12-06: "cutoff does nothing, sweep is mainly volume"): IN 1 + 2

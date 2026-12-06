@@ -26,6 +26,8 @@ static struct {
     uint8_t pdn;                 /* HOME's bottom pad held (1 + its index), its punch / BEAT REPEAT acting */
     uint8_t pused, poct;         /* .. BEAT REPEAT: 2 off at the press, 3 on; OCT used while it was held (a hold) */
     uint32_t pt0;
+    uint8_t mdn;                 /* HOME's pad 9-12 held (1 + its lane position): its lane's MUTE, toggled at the press */
+    uint32_t mt0, legend_t;      /* .. pressed at; HOME's pad legend shown until (fm1_ms; the strip's place) */
     uint8_t sv_row, sv_prj, sv_pat, sv_pos;         /* the SAVE page: the row last turned (0 project, 1 patch, 2 name),
                                                      * the slots, the name's cursor */
     uint8_t arm;                                    /* an overwrite / a load armed: OCT+ again (1 + what) */
@@ -252,7 +254,7 @@ static void mesh_perf_knobs(void)
         int32_t s = vp_knob(k);
         if (s) {
             mesh_turn(mesh_perf_id(k), EN_K1 + k, s);
-            mz.hot = (uint8_t)k, mz.hot_t = 40;
+            mz.hot = (uint8_t)k, mz.hot_t = 40, mz.legend_t = fm1_ms;   /* (a knob: the strip back) */
             {
                 char v[16];
                 mesh_text(mesh_perf_id(k), v, sizeof v);
@@ -276,7 +278,7 @@ static void mesh_knobs(void)
                 mz_save_knob(k, s);
             else if (mz.scr == MZ_SAVE)
                 mesh_turn(mesh_perf_id(k), EN_K1 + k, s);        /* (K1-K4: PERFORM, as every page) */
-            mz.hot = (uint8_t)k, mz.hot_t = 40;
+            mz.hot = (uint8_t)k, mz.hot_t = 40, mz.legend_t = fm1_ms;   /* (a knob: the strip back) */
         }
         enc_hold |= (1u << NE) - 1u;
         return;
@@ -295,19 +297,18 @@ static void mesh_knobs(void)
             mz_units_apply();
         if (mz.perf)
             mz.para_used = 1;
-        mz.hot = (uint8_t)k, mz.hot_t = 40;
+        mz.hot = (uint8_t)k, mz.hot_t = 40, mz.legend_t = fm1_ms;   /* (a knob: the strip back) */
     }
     enc_hold |= (1u << NE) - 1u;
 }
 
-/* HOME's bottom row (§4.1): LOOP STUTTER REVERSE STOP HALF GATE BEAT REPEAT FREEZE. The punch-ins while held (as the
- * punch page's pads: punch.req); LOOP at its length (held + OCT- / OCT+ steps it); BEAT REPEAT on the units' tracks:
- * tapped latches, held springs back (held + OCT- / OCT+: its GRID); FREEZE the punch-in's (the vocoder's held vowel
- * comes with its build) */
-static const uint8_t MZ_LOOPFX[4] = {PX_LOOP32, PX_LOOP16, PX_LOOP8, PX_LOOP4};
-static const uint8_t MZ_BOTFX[8] = {0, PX_STUT, PX_REV, PX_STOP, PX_HALF, PX_GATE, 0, PX_FREEZE};
+/* HOME's bottom row (§4.1; the owner, 2026-12-06: LOOP, STUTTER, REVERSE, STOP left HOME for the punch page): pads 9-12
+ * the lanes' meters and MUTEs (mz_mute_*), 13-16 HALF GATE BEAT REPEAT FREEZE under K5-K8, in their colours. The
+ * punch-ins while held (as the punch page's pads: punch.req); BEAT REPEAT on the units' tracks: tapped latches, held
+ * springs back (held + OCT- / OCT+: its GRID); FREEZE the punch-in's. b: the pad less 8 (4 .. 7) */
+static const uint8_t MZ_BOTFX[8] = {0, 0, 0, 0, PX_HALF, PX_GATE, 0, PX_FREEZE};
 #define MZ_BR (1u << 0 | 1u << VOC_TRK)            /* (BEAT REPEAT: track 1, the harmoniser's; track 3, the carrier's) */
-static int32_t mz_botfx(uint32_t b) { return b == 0u ? MZ_LOOPFX[mesh_v[MID_LOOPLEN] & 3] : b == 6u ? -1 : MZ_BOTFX[b & 7u]; }
+static int32_t mz_botfx(uint32_t b) { return b == 6u ? -1 : MZ_BOTFX[b & 7u]; }
 static void mz_br(int on)
 {
     uint32_t k;
@@ -347,12 +348,7 @@ static void mz_bottom_oct(int32_t d)               /* a bottom pad held + OCT- /
 {
     uint32_t b = mz.pdn - 1u, k;
     char v[16];
-    if (b == 0u) {
-        mesh_set(MID_LOOPLEN, mesh_v[MID_LOOPLEN] + d);
-        punch.req = (int8_t)mz_botfx(0);
-        mesh_text(MID_LOOPLEN, v, sizeof v);
-        mz_say(v, 0);
-    } else if (b == 6u) {
+    if (b == 6u) {
         mesh_set(MID_BRGRID, mesh_v[MID_BRGRID] + d);
         for (k = 0; k < NTRK; k++)
             if ((MZ_BR >> k) & 1u)
@@ -362,9 +358,43 @@ static void mz_bottom_oct(int32_t d)               /* a bottom pad held + OCT- /
     }
     mz.poct = 1;                                    /* (OCT used: a hold, whatever it began as) */
 }
+/* the lanes' MUTEs (HOME pads 9-12, under lanes 1-4; the owner, 2026-12-06): VOC the vocoded voice (track 3's MUTE: the
+ * dry MS voice is MS's), HARM track 1's, MS the dry MS voice and the LINE (track 2); PERFORM has none (its meter: the
+ * lanes it acts on). A tap toggles, held = momentary (released after 400 ms: back as it was) */
+static int mz_muted(uint32_t ln)
+{
+    return ln == LN_VOC ? trk[VOC_TRK].p[P_MUTE] != 0 : ln == LN_HARM ? trk[0].p[P_MUTE] != 0 : ln == LN_MS ? msd.mute != 0 : 0;
+}
+static void mz_mute_set(uint32_t ln, int on)
+{
+    if (ln == LN_VOC)
+        trk[VOC_TRK].p[P_MUTE] = (int16_t)on;
+    else if (ln == LN_HARM)
+        trk[0].p[P_MUTE] = (int16_t)on;
+    else if (ln == LN_MS)
+        msd.mute = on, trk[1].p[P_MUTE] = (int16_t)on;
+}
+static void mz_mute_down(uint32_t pos)
+{
+    uint32_t ln = mz_at(pos);
+    if (ln == LN_PERF) {
+        mz_say("PERFORM:", "NO MUTE");
+        return;
+    }
+    mz_mute_set(ln, !mz_muted(ln));
+    mz.mdn = (uint8_t)(pos + 1u), mz.mt0 = fm1_ms;
+}
+static void mz_mute_up(void)
+{
+    uint32_t ln = mz_at(mz.mdn - 1u);
+    if (fm1_ms - mz.mt0 >= 400u)
+        mz_mute_set(ln, !mz_muted(ln));             /* (held: momentary, back as it was) */
+    mz.mdn = 0;
+}
 /* HOME's pads (reading order: 0..7 the top row, 8..15 the bottom) */
 static void mz_pad(uint32_t p)
 {
+    mz.legend_t = fm1_ms + 2000u;                       /* (the legend in the strip's place while the pads are used) */
     if (p < 4u) {                                       /* the lanes: a tap selects, a second opens */
         uint32_t ln = mz_at(p);
         if (ln == mz.lane)
@@ -397,7 +427,10 @@ static void mz_pad(uint32_t p)
         mz_say(mesh_v[MID_ORDER] ? "HARM > VOC" : "VOC > HARM", mz_both() && mesh_v[MID_CHAIN] ? "(PARALLEL)" : 0);
         return;
     default:
-        mz_bottom_down(p - 8u);
+        if (p < 12u)
+            mz_mute_down(p - 8u);
+        else
+            mz_bottom_down(p - 8u);
         return;
     }
 }
@@ -580,6 +613,10 @@ static void mesh_buttons(uint32_t *pressed, uint32_t *home)
         if (!((smk_pick_down >> (8u + mz.pdn - 1u)) & 1u) || !mesh_pads_taken())
             mz_bottom_up();
     }
+    if (mz.mdn && (!((smk_pick_down >> (8u + mz.mdn - 1u)) & 1u) || !mesh_pads_taken()))
+        mz_mute_up();                                   /* (a lane's MUTE pad let go) */
+    if (smk_pick_down & 0xFFFFu)
+        mz.legend_t = fm1_ms + 2000u;
     /* PATCH tapped: HOME; on HOME, the selected lane's pages (held: the menu, kept) */
     if (*home == BT_TAP && !ui.menu) {
         *home = BT_NONE;
@@ -726,6 +763,71 @@ static uint16_t mz_mix(uint32_t r, uint32_t g, uint32_t b, uint32_t pct)   /* pc
                46 + ((int32_t)b - 46) * (int32_t)pct / 100);
 }
 static uint16_t mz_lc(uint32_t ln, uint32_t pct) { return mz_mix(LANE_RGB[ln][0], LANE_RGB[ln][1], LANE_RGB[ln][2], pct); }
+/* HOME's pads 9-12: the lanes' level meters (ROADMAP item 4; as the harmoniser's pad meters, ui_hpage.c hp_padmeter):
+ * 8 steps of 6 dB on the track's scale (~48000 full), falling a step every 4 frames; orange from -6 dB, red from -1 held
+ * ~1 s; a muted lane dim, its level still moving */
+#define MZ_FS 48000
+static uint8_t mzm_s[4], mzm_t[4], mzm_red[4];
+static int32_t mz_lane_pk(uint32_t ln)
+{
+    int32_t a = msd.vpk, b = trk[0].peak, m = msd.pk > trk[1].peak ? msd.pk : trk[1].peak;
+    return ln == LN_VOC ? a : ln == LN_HARM ? b : ln == LN_MS ? m : (a > b ? (a > m ? a : m) : (b > m ? b : m));
+}
+static void mz_meters(void)
+{
+    uint32_t pos, k;
+    for (pos = 0; pos < 4u; pos++) {
+        int32_t pk = mz_lane_pk(mz_at(pos));
+        uint32_t s = 0;
+        for (k = 0; k < 8u; k++)
+            if (pk >= (MZ_FS >> (7u - k)))
+                s = k + 1u;
+        if (s >= mzm_s[pos])
+            mzm_s[pos] = (uint8_t)s, mzm_t[pos] = 0;
+        else if (++mzm_t[pos] >= 4u)
+            mzm_s[pos]--, mzm_t[pos] = 0;
+        if (pk >= MZ_FS * 89 / 100)                     /* (-1 dB) */
+            mzm_red[pos] = 30;
+        else if (mzm_red[pos])
+            mzm_red[pos]--;
+    }
+}
+static void mz_rgb(uint8_t *o, const uint8_t *c, uint32_t pct)
+{
+    o[0] = (uint8_t)(c[0] * pct / 100u), o[1] = (uint8_t)(c[1] * pct / 100u), o[2] = (uint8_t)(c[2] * pct / 100u);
+}
+/* HOME pad p's light (the LEDs and the legend's tiles alike): 1-4 the lanes (selected full, on a glow, off dark), 5 / 6
+ * the units on / off, 7 CHAIN / PARALLEL (both on), 8 ORDER (lane 1's colour), 9-12 the meters, 13-16 the knob colours
+ * K5-K8 (Blue Green Yellow Peach), 25% at rest, 90% held / on (the owner, 2026-12-05) */
+static const uint8_t MZ_KRGB[4][3] = {{137, 180, 250}, {166, 227, 161}, {249, 226, 175}, {250, 179, 135}};
+static void mz_pad_rgb(uint32_t p, uint8_t *o)
+{
+    static const uint8_t ORANGE[3] = {255, 120, 0}, RED[3] = {255, 20, 20}, W[3] = {200, 200, 200};
+    if (p < 4u) {
+        uint32_t ln = mz_at(p);
+        mz_rgb(o, LANE_RGB[ln], ln == mz.lane ? 100u : mz_unit_on(ln) ? 25u : 4u);
+    } else if (p == 4u || p == 5u) {
+        uint32_t on = p == 4u ? mesh_v[MID_VOCON] != 0 : mesh_v[MID_HARMON] != 0;
+        mz_rgb(o, LANE_RGB[p == 4u ? LN_VOC : LN_HARM], on ? 100u : 12u);
+    } else if (p == 6u) {
+        mz_rgb(o, W, mz_both() ? 100u : 5u);
+    } else if (p == 7u) {
+        mz_rgb(o, LANE_RGB[mz_at(0)], 50u);
+    } else if (p < 12u) {
+        uint32_t pos = p - 8u, ln = mz_at(pos), s = mzm_s[pos], pct = 12u + s * 10u;
+        if (mz_muted(ln))
+            mz_rgb(o, LANE_RGB[ln], 4u + s);            /* (muted: dim, the level still moving) */
+        else if (mzm_red[pos])
+            mz_rgb(o, RED, 100u);
+        else if (s >= 7u)
+            mz_rgb(o, ORANGE, 100u);                    /* (-6 dB and over) */
+        else
+            mz_rgb(o, LANE_RGB[ln], pct);
+    } else {
+        uint32_t b = p - 8u, on = mz.pdn == b + 1u || (b == 6u && (br_on & MZ_BR));
+        mz_rgb(o, MZ_KRGB[p & 3u], on ? 90u : 25u);
+    }
+}
 static void mesh_leds(void)
 {
     uint32_t p;
@@ -745,26 +847,11 @@ static void mesh_leds(void)
         }
         return;
     }
-    for (p = 0; p < 4u; p++) {
-        uint32_t ln = mz_at(p), sh = ln == mz.lane ? 0u : mz_unit_on(ln) ? 2u : 5u;
-        padled_set(p, (uint8_t)(LANE_RGB[ln][0] >> sh), (uint8_t)(LANE_RGB[ln][1] >> sh), (uint8_t)(LANE_RGB[ln][2] >> sh));
-    }
-    {   /* pads 5, 6: the units on / off, in their own colours (lit / a glow) */
-        uint32_t sv = mesh_v[MID_VOCON] ? 0u : 3u, sh = mesh_v[MID_HARMON] ? 0u : 3u;
-        padled_set(4, (uint8_t)(LANE_RGB[LN_VOC][0] >> sv), (uint8_t)(LANE_RGB[LN_VOC][1] >> sv), (uint8_t)(LANE_RGB[LN_VOC][2] >> sv));
-        padled_set(5, (uint8_t)(LANE_RGB[LN_HARM][0] >> sh), (uint8_t)(LANE_RGB[LN_HARM][1] >> sh), (uint8_t)(LANE_RGB[LN_HARM][2] >> sh));
-    }
-    padled_set(6, mz_both() ? 200 : 10, mz_both() ? 200 : 10, mz_both() ? 200 : 10);
-    {
-        const uint8_t *c = LANE_RGB[mz_at(0)];
-        padled_set(7, c[0] >> 1, c[1] >> 1, c[2] >> 1);
-    }
-    {   /* the bottom row, the punch-ins: PERFORM's colour (1a), held / on 90%, else 25% */
-        const uint8_t *c = LANE_RGB[LN_PERF];
-        for (p = 8; p < 16u; p++) {
-            uint32_t b = p - 8u, on = mz.pdn == b + 1u || (b == 6u && (br_on & MZ_BR)), pc = on ? 90u : 25u;
-            padled_set(p, (uint8_t)(c[0] * pc / 100u), (uint8_t)(c[1] * pc / 100u), (uint8_t)(c[2] * pc / 100u));
-        }
+    mz_meters();
+    for (p = 0; p < 16u; p++) {
+        uint8_t c[3];
+        mz_pad_rgb(p, c);
+        padled_set(p, c[0], c[1], c[2]);
     }
 }
 
@@ -862,6 +949,40 @@ static void mz_strip(int32_t y)
     (void)y;
     for (k = 0; k < 8u; k++)
         mz_strip_k(k);
+}
+/* HOME's pad legend (ROADMAP item 3): the sixteen pads as they sit (two rows of eight), each tile lit as its pad
+ * (mz_pad_rgb), named; in the knob strip's place while the pads are used (2 s after the last), a knob brings the
+ * strip back */
+static int mz_legend_on(void) { return (int32_t)(mz.legend_t - fm1_ms) > 0; }
+static void mz_legend(void)
+{
+    static const char *const LS[4] = {"VOC", "HRM", "MS", "PRF"}, *const BOT[4] = {"HLF", "GTE", "BRP", "FRZ"};   /* (three
+                                                         * letters: FONT_S's widest that fit a 28 px tile) */
+    uint32_t p;
+    for (p = 0; p < 16u; p++) {
+        int32_t x = (int32_t)(p & 7u) * 30, y = MZ_STRIP_Y + (int32_t)(p >> 3) * 27;
+        uint8_t c[3];
+        char lb[8];
+        const char *t;
+        uint32_t r, g, b;
+        mz_pad_rgb(p, c);
+        r = c[0] < 17u ? 17u : c[0], g = c[1] < 17u ? 17u : c[1], b = c[2] < 27u ? 27u : c[2];   /* (over Crust) */
+        if (p < 4u)
+            t = LS[mz_at(p)];
+        else if (p == 4u || p == 5u)                    /* (the unit on / off, in its colour) */
+            t = mesh_v[p == 4u ? MID_VOCON : MID_HARMON] ? "ON" : "OFF";
+        else if (p == 6u)
+            t = !mz_both() ? "C/P" : mesh_v[MID_CHAIN] ? "PAR" : "CHN";
+        else if (p == 7u)
+            t = "ORD";
+        else if (p < 12u)
+            t = mz_muted(mz_at(p - 8u)) ? "MUT" : LS[mz_at(p - 8u)];
+        else
+            t = BOT[p - 12u];
+        cv_rect(x + 1, y, 28, 25, RGB(r, g, b));
+        mz_fit(lb, t, &FONT_S, 28);
+        mz_ctext(x + 1, 28, y + 4, &FONT_S, lb, r * 3u + g * 6u + b > 1300u ? C_BLACK : C_WHITE);
+    }
 }
 /* the header: the page's title as a filled tag in its unit's colour (grey: no one unit's), the context right; a
  * message takes the line */
@@ -965,7 +1086,8 @@ static void mz_home_paint(void)
                     const char *is = ui_ == 3u ? "IN 1+2" : ui_ == 2u ? "IN 2" : ui_ ? "IN 1" : "NO IN";
                     cv_text(236 - text_w(&FONT_S, is), y, &FONT_S, is, ui_ ? (sel ? C_WHITE : TE_G3) : C_AMB);
                 }
-                mz_meter(y + 21, ln == LN_VOC ? msd.vpk : trk[0].peak, ln == LN_VOC ? MID_LVOC : MID_LHARM, c);
+                mz_meter(y + 21, ln == LN_VOC ? msd.vpk : trk[0].peak, ln == LN_VOC ? MID_LVOC : MID_LHARM,
+                         mz_muted(ln) ? TE_G3 : c);     /* (muted: the meter grey, item 4) */
             }
             if (pos == 0u && both && !mesh_v[MID_CHAIN]) {   /* (the chain's flow: lane 1 into lane 2) */
                 int32_t r;
@@ -978,7 +1100,7 @@ static void mz_home_paint(void)
             x = cv_text(x, y, &FONT_S, cn, !mz.line ? C_WHITE : TE_G3) + 6;   /* (the open patch white, the LINE in
                                                          * its colour: the one K1-K3 PERFORM and banks B, C act on) */
             cv_text(x, y, &FONT_S, "+ LINE", mz.line ? MZ_LINE_C : TE_G3);
-            mz_meter(y + 21, msd.pk, MID_LMS, c);       /* (the dry MS voice: fx.c) */
+            mz_meter(y + 21, msd.pk, MID_LMS, mz_muted(LN_MS) ? TE_G3 : c);   /* (the dry MS voice: fx.c; muted grey) */
             mtr_update();
             lv = li ? mtr_lv[ch] : 0u, pk = li ? mtr_pk[ch] : 0u;   /* (no input to the LINE: an empty bar) */
             cv_text(32, y + 27, &FONT_M, li == 3u ? "IN *" : li ? (ch ? "IN 2" : "IN 1") : "--", MZ_LINE_C);
@@ -991,7 +1113,10 @@ static void mz_home_paint(void)
             cv_rect(32, y + 21, 144, 6, TE_G1);
         }
     }
-    mz_strip(MZ_STRIP_Y);
+    if (mz_legend_on())
+        mz_legend();                                    /* (the pads in use: what each does, item 3) */
+    else
+        mz_strip(MZ_STRIP_Y);
 }
 /* a knob (mesh-style-2.png): the ring IS the value - a 4 px arc in its knob's colour from 0 to v over the same arc at
  * 28%, a pointer on top; v Q12 of the travel, 300 degrees; dead: the track alone, Surface1 */
@@ -1647,8 +1772,9 @@ static void mp_page1(void)
             on = punch.req == (int8_t)TP_PAGE[i];
             str_cpy(lb, SH[i], sizeof lb);
         }
-        mp_pad(x, y, 58, 37, mp_crust(MP_PERF, on ? 100u : 25u));   /* (1a: pads 25% at rest, held full, Crust
-                                                                    * text; one colour, PERFORM's: no SLOOP kinds) */
+        mp_pad(x, y, 58, 37, mp_crust(i < TP_PAGE_N ? TP_KIND_RGB[TP_PAGE_K[i]] : TP_KIND_RGB[TPK_SEQ], on ? 100u : 25u));
+                                                        /* (1a: 25% at rest, held full, Crust text; each in its kind's
+                                                         * colour, as Mewcoder's: ROADMAP item 1) */
         mz_fit(lb, lb, &FONT_M, 54);
         mz_ctext(x, 58, y + 11, &FONT_M, lb, on ? C_BLACK : C_WHITE);
     }
@@ -1733,7 +1859,7 @@ static int mesh_punch_leds(void)
     if (!pg2_on) {
         for (c = 0; c < 16u; c++) {
             int on = c >= TP_PAGE_N ? (int)((sq_held >> (c - TP_PAGE_N)) & 1u) : punch.req == (int8_t)TP_PAGE[c];
-            mp_led(c, MP_PERF, on ? 90u : 25u);
+            mp_led(c, c >= TP_PAGE_N ? TP_KIND_RGB[TPK_SEQ] : TP_KIND_RGB[TP_PAGE_K[c]], on ? 90u : 25u);   /* (kinds) */
         }
         return 1;
     }
@@ -1817,6 +1943,15 @@ static uint32_t mz_sig(void)
     for (k = MID_VOCON; k <= MID_ORDER; k++)
         s = s * 31u + (uint32_t)mesh_v[k];
     s = s * 31u + mesh_unit_in(0) * 5u + mesh_unit_in(1) * 7u + mesh_line_in() * 11u;   /* (the lanes' inputs: item 16) */
+    s = s * 31u + (uint32_t)mz_muted(LN_VOC) + (uint32_t)mz_muted(LN_HARM) * 2u + (uint32_t)mz_muted(LN_MS) * 4u;   /* (MUTEs) */
+    if (mz.scr == MZ_HOME && mz_legend_on()) {          /* (the legend: its tiles as the pads light, the meters moving) */
+        uint8_t c[3];
+        s = s * 31u + 1u;
+        for (k = 0; k < 16u; k++) {
+            mz_pad_rgb(k, c);
+            s = s * 31u + c[0] + c[1] * 3u + c[2] * 7u;
+        }
+    }
     s = s * 31u + (uint32_t)mal[mesh_arp_lane()].v[MA_HOLD] * 7u + mesh_arp_lane();   /* (the header's HOLD badge) */
     if (mz.scr == MZ_FX)                                /* (the FX pages: the page, the picture's inputs) */
         s = s * 31u + mz.fxp * 7u + (uint32_t)stg.mode * 13u + (uint32_t)stg.rate * 17u + (uint32_t)stg.lim * 19u;

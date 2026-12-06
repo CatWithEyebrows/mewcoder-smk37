@@ -1260,7 +1260,11 @@ static void mix_part_run(track_t *t, uint32_t n, mixacc_t *mx, int32_t *b)
 #endif
         return;
     }
-    if (!g0 && !g1) {                                   /* silent (MUTE / SOLO): the voices run, nothing is heard */
+    if (!g0 && !g1
+#if SMK_MESH_BUILD
+        && !(t == &trk[VOC_TRK] && msd.glv)             /* (track 3 muted, VOC's lane: the dry MS voice still heard) */
+#endif
+        ) {                                             /* silent (MUTE / SOLO): the voices run, nothing is heard */
         slicer_track(t, 0, n);
 #if BOARD_SMK37
         if (tp_on)
@@ -1339,7 +1343,8 @@ static void mix_part_run(track_t *t, uint32_t n, mixacc_t *mx, int32_t *b)
         int32_t ml0 = 0, mdl = 0, mpk = 0, vpk = 0;
         if (t == &trk[VOC_TRK]) {
             ml0 = msd.glv;
-            msd.glv = mix_glide(ml0, LEVEL_Q12[clamp(ms_drylv(), 0, 127)]);
+            msd.glv = mix_glide(ml0, msd.mute ? 0 : LEVEL_Q12[clamp(ms_drylv(), 0, 127)]);   /* (MS's MUTE: VOC's is the
+                                                         * track's, below, on the vocoded voice only) */
             mdl = (msd.glv - ml0) >> CTL_LOG2;
             md = ms_dry;
         }
@@ -1354,9 +1359,6 @@ static void mix_part_run(track_t *t, uint32_t n, mixacc_t *mx, int32_t *b)
             if (g < 32767) {                            /* (always, at rest: mulq15(32767, 32767) is 32766) */
                 g >>= 3;                                /* (Q12: no 32-bit overflow) */
                 x = MULQ12R(x, g, 4);
-#if SMK_MESH_BUILD
-                y = MULQ12R(y, g, 4);                   /* (the lane's MUTE: the MS voice too) */
-#endif
             }
 #if SMK_MESH_BUILD
             if (md) {                                   /* (the meters: VOC the vocoded voice, MS the dry one) */
