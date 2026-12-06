@@ -630,11 +630,341 @@ static void sane(const char *what)
     }
 }
 
+#if SMK_MIDI2
+/* ROADMAP item 7: the editor's USB-MIDI port (cable 1) and Mesh's protocol (mesh_proto.c) */
+static void ed_req(uint32_t cab, const uint8_t *a, uint32_t na)   /* F0 7D 4D 53 a.. F7 as USB-MIDI packets on a cable */
+{
+    uint8_t f[256];
+    uint32_t n = 0, i = 0;
+    f[n++] = 0xF0, f[n++] = 0x7D, f[n++] = 0x4D, f[n++] = 0x53;
+    while (na--)
+        f[n++] = *a++;
+    f[n++] = 0xF7;
+    while (i < n) {
+        uint32_t k = n - i >= 3u ? 3u : n - i, cin = k == 3u && i + 3u < n ? 4u : k == 3u ? 7u : 4u + k;
+        midi_in_event(cab << 4 | cin | (uint32_t)f[i] << 8 | (k > 1u ? (uint32_t)f[i + 1] << 16 : 0u) |
+                      (k > 2u ? (uint32_t)f[i + 2] << 24 : 0u));
+        i += k;
+    }
+}
+static uint8_t ed_rx[4096];
+static uint32_t ed_rxn, ed_rx_cab_bad, ed_rx_pk;
+static void ed_drain(uint32_t cab)                        /* the SysEx queue's packets to bytes, each on the cable 'cab' */
+{
+    ed_rxn = 0, ed_rx_cab_bad = 0, ed_rx_pk = 0;
+    while (so_r != so_w) {
+        uint32_t pkt = sx_out_q[so_r % SXQ], cin = pkt & 15u, nb = cin == 4u || cin == 7u ? 3u : cin == 6u ? 2u : 1u, k;
+        so_r++;
+        ed_rx_pk++;
+        if (((pkt >> 4) & 15u) != cab)
+            ed_rx_cab_bad++;
+        for (k = 0; k < nb && ed_rxn < sizeof ed_rx; k++)
+            ed_rx[ed_rxn++] = (uint8_t)(pkt >> (8u * (k + 1u)));
+    }
+}
+static int32_t ed_v14(const uint8_t *p) { return (int32_t)(p[0] | p[1] << 7) - 8192; }
+static uint32_t ed_ask(uint32_t cab, const uint8_t *a, uint32_t na)   /* a request, its reply in ed_rx; its packets */
+{
+    so_r = so_w;
+    ed_req(cab, a, na);
+    ed_service();
+    ed_drain(cab);
+    return ed_rx_pk;
+}
+static const char *ed_text(uint32_t id)
+{
+    static char b[24];
+    mesh_text(id, b, sizeof b);
+    return b;
+}
+static uint32_t ed_pushes(uint32_t *got_id, int32_t want_v, uint32_t want_id, uint32_t *echo_id)
+{
+    uint32_t i, n = 0;
+    for (i = 0; i + 4u < ed_rxn; i++)
+        if (ed_rx[i] == 0xF0 && ed_rx[i + 4] == MP_CHANGED) {
+            uint32_t id = ed_rx[i + 5] | ed_rx[i + 6] << 7;
+            n++;
+            if (got_id && id == want_id && ed_v14(ed_rx + i + 8) == want_v)
+                *got_id = 1;
+            if (echo_id && id == *echo_id)
+                *echo_id = 0xFFFFu;
+        }
+    return n;
+}
+
+static void ed_test(void)
+{
+    uint32_t i, k, cfg = sizeof CFG_DESC, ms_tl = 0, jacks = 0, maxpk = 0, ids = 0, nogroup = 0, names_ok = 1, cab_ok = 1;
+    uint8_t q[8];
+    const uint8_t *d;
+    uint8_t usb_cfg0 = usb.config;
+    usb.config = 1;
+    /* the descriptors: the length said is the length, cable 1's jacks on both endpoints, the MS header's total */
+    for (i = 0; i + 1u < cfg && CFG_DESC[i]; i += CFG_DESC[i]) {
+        d = CFG_DESC + i;
+        if (d[1] == 4 && d[5] == 1 && d[6] == 3) {        /* the MIDI streaming interface: its class descriptors */
+            uint32_t j = i + d[0];
+            ms_tl = CFG_DESC[j + 5] | CFG_DESC[j + 6] << 8;
+            for (k = j; k < j + ms_tl && k < cfg; k += CFG_DESC[k])
+                if ((CFG_DESC[k + 1] == 0x24 && (CFG_DESC[k + 2] == 2 || CFG_DESC[k + 2] == 3)) ||
+                    (CFG_DESC[k + 1] == 0x25 && CFG_DESC[k + 3] == 2))
+                    jacks++;
+            check(k == j + ms_tl, "item 7: the MIDI streaming descriptors' total length is what the header says");
+        }
+    }
+    check(cfg == CFG_LEN && (uint32_t)(CFG_DESC[2] | CFG_DESC[3] << 8) == CFG_LEN && ms_tl == 0x61u && jacks == 10u &&
+          (DEV_DESC[12] & 0x40u),
+          "item 7: the descriptors: the editor's port (4 more jacks, 2 endpoint jack lists), + 0.40 in bcdDevice");
+    /* cable 1 is SysEx only; a cable-0 note in the middle of a cable-1 frame does not cut it */
+    {
+        uint32_t w0 = mi_w;
+        midi_in_event(0x19u | 0x90u << 8 | 60u << 16 | 100u << 24);
+        check(mi_w == w0, "item 7: a note on the editor's port (cable 1) is not played");
+        so_r = so_w;
+        midi_in_event(0x14u | 0xF0u << 8 | 0x7Du << 16 | 0x4Du << 24);   /* F0 7D 4D on cable 1 */
+        midi_in_event(0x09u | 0x90u << 8 | 60u << 16 | 100u << 24);     /* a note on cable 0 */
+        midi_in_event(0x07u | 0x53u << 8 | (uint32_t)MP_PING << 16 | 0xF7u << 24);   /* (cable 0, mid-frame: dropped) */
+        midi_in_event(0x17u | 0x53u << 8 | (uint32_t)MP_PING << 16 | 0xF7u << 24);   /* 53 PING F7 on cable 1 */
+        check(mi_w == w0 + 1u && sx_ready && sx_frame_len == 4u && sx_frame_cab == 1u,
+              "item 7: a cable-0 note inside a cable-1 SysEx: the note played, the frame whole, its cable kept");
+        ed_service();
+        ed_drain(1);
+        check(ed_rxn == 6u && ed_rx[4] == MP_PING && !ed_rx_cab_bad, "item 7: the reply goes out on cable 1");
+        mi_r = mi_w;
+    }
+    /* INFO */
+    q[0] = MP_INFO;
+    ed_ask(1, q, 1);
+    printf("mesh: editor INFO: %s, protocol %u, %u bytes\n", (const char *)ed_rx + 5, ed_rx[24], ed_rxn);
+    check(!ed_rx_cab_bad && !memcmp(ed_rx + 5, "mewcoder-mesh-host", 19) && ed_rx[24] == MP_PROTO,
+          "item 7: INFO: the build's name and the protocol version, on the editor's port");
+    /* DESC: every ID walked as the editor does (0..255, the names asked again from where a reply stopped) */
+    for (i = 0; i < 256u; i++) {
+        uint32_t first = 0, nn = 0, pk;
+        const mesh_id_t *m = mesh_id(i);
+        do {
+            const uint8_t *p = ed_rx + 15;
+            uint32_t got = 0;
+            q[0] = MP_DESC, q[1] = i & 127u, q[2] = i >> 7, q[3] = (uint8_t)first;
+            pk = ed_ask(1, q, 4);
+            maxpk = pk > maxpk ? pk : maxpk;
+            cab_ok &= !ed_rx_cab_bad;
+            if (!(ed_rx[7] & 1u)) {
+                if (m)
+                    names_ok = 0;
+                break;
+            }
+            if (*p++ >= MPG_N)                            /* group, page */
+                nogroup++;
+            p++;
+            p += strlen((const char *)p) + 1;             /* label */
+            p += strlen((const char *)p) + 1;             /* unit */
+            nn = *p++;
+            if (*p++ != first)
+                names_ok = 0;
+            while (p < ed_rx + ed_rxn - 1u) {
+                if (!m || !m->d.names || strcmp((const char *)p, m->d.names[first + got]))
+                    names_ok = 0;
+                p += strlen((const char *)p) + 1, got++;
+            }
+            if (first == 0)
+                ids++;
+            first += got;
+            if (!got)
+                break;
+        } while (first < nn);
+        if (first < nn)
+            names_ok = 0;
+    }
+    printf("mesh: editor DESC: %u IDs, the largest reply %u packets (the queue holds %u)\n", ids, maxpk, SXQ);
+    check(ids == 2u * MID_MS_N + (MID_END - MID_GSWEEP) + MA_N && !nogroup && names_ok && cab_ok && maxpk < SXQ,
+          "item 7: DESC: every Mesh ID described, each in a group, every name list whole, each reply fits the queue");
+    /* GET / SET through mesh_set; the ARP on either lane */
+    {
+        int16_t lms = mesh_v[MID_LMS], a0 = mal[0].v[MA_GATE], a1 = mal[1].v[MA_GATE];
+        q[0] = MP_SET, q[1] = MID_LMS & 127u, q[2] = MID_LMS >> 7, q[3] = (64 + 8192) & 127, q[4] = (64 + 8192) >> 7;
+        ed_ask(1, q, 5);
+        check(mesh_v[MID_LMS] == 64 && ed_rx[4] == MP_SET && ed_v14(ed_rx + 8) == 64 && !strcmp((char *)ed_rx + 10, ed_text(MID_LMS)),
+              "item 7: SET MS level 64: set (mesh_set, as a knob), the reply with the device's own text");
+        q[0] = MP_SET, q[1] = (MID_ARP + MA_GATE) & 127u, q[2] = (MID_ARP + MA_GATE) >> 7;
+        q[3] = (77 + 8192) & 127, q[4] = (77 + 8192) >> 7, q[5] = 1;
+        ed_ask(1, q, 6);
+        check(mal[1].v[MA_GATE] == 77 && mal[0].v[MA_GATE] == a0 && ed_rx[7] == 1u,
+              "item 7: SET an ARP ID on the HARM lane: that lane's, the MS lane's untouched");
+        q[0] = MP_GET, q[1] = (MID_ARP + MA_GATE) & 127u, q[2] = (MID_ARP + MA_GATE) >> 7, q[3] = 0;
+        ed_ask(1, q, 4);
+        check(ed_v14(ed_rx + 8) == a0, "item 7: GET an ARP ID on the MS lane");
+        mesh_v[MID_LMS] = lms, mal[1].v[MA_GATE] = a1;
+    }
+    /* WATCH: a knob on the unit is pushed (CHANGED, cable 1), the editor's own SET not echoed, a burst spread out */
+    {
+        static int16_t keep[MESH_NV];
+        uint32_t pushes = 0, pass1, got = 0, echo = MID_LMS;
+        memcpy(keep, mesh_v, sizeof keep);
+        q[0] = MP_WATCH, q[1] = 1;
+        ed_ask(1, q, 2);
+        check(mp.on && mp.cab == 1u && ed_rx[5] == 1u, "item 7: WATCH on, from the editor's port");
+        q[0] = MP_SET, q[1] = MID_LMS & 127u, q[2] = MID_LMS >> 7, q[3] = (30 + 8192) & 127, q[4] = (30 + 8192) >> 7;
+        ed_ask(1, q, 5);
+        mesh_set(MID_LINE + MID_LPMG, 99);               /* (as a knob turned on the unit) */
+        for (k = 0; k < 4u; k++) {
+            fm1_ms += 11u;
+            so_r = so_w;
+            ed_service();
+            ed_drain(1);
+            ed_pushes(&got, 99, MID_LINE + MID_LPMG, &echo);
+            cab_ok &= !ed_rx_cab_bad;
+        }
+        check(got && echo == MID_LMS && cab_ok, "item 7: CHANGED: the unit's change pushed on cable 1, the editor's own not echoed");
+        for (i = 0; i < 40u; i++)                         /* a burst: 40 values at once (a project loaded) */
+            mesh_v[MID_LINE + i] ^= 1;
+        fm1_ms += 11u;
+        so_r = so_w;
+        ed_service();
+        ed_drain(1);
+        pushes = pass1 = ed_pushes(0, 0, 0, 0);
+        for (k = 0; k < 40u; k++) {
+            fm1_ms += 11u;
+            so_r = so_w;
+            ed_service();
+            ed_drain(1);
+            pushes += ed_pushes(0, 0, 0, 0);
+        }
+        printf("mesh: editor CHANGED: a burst of 40 changes: %u pushed in the first pass, %u in all\n", pass1, pushes);
+        check(pass1 <= MP_PUSH_MAX && pushes == 40u, "item 7: CHANGED rate-limited (4 a pass, 10 ms), every change sent once");
+        fm1_ms += 3100u;                                  /* 3 s without a request: WATCH ends */
+        ed_service();
+        check(!mp.on, "item 7: WATCH ends after 3 s without a request");
+        memcpy(mesh_v, keep, sizeof keep);
+    }
+    /* the latency check (ROADMAP 7, FIRST): a long reply on cable 1 must not hold back a note or the clock on cable 0 */
+    {
+        uint8_t b[64];
+        uint32_t n, first_note = 99, pk = 0;
+        so_r = so_w, mo_r = mo_w;
+        q[0] = MP_DESC, q[1] = (MID_ARP + MA_STYLE) & 127u, q[2] = (MID_ARP + MA_STYLE) >> 7, q[3] = 0;   /* (the longest:
+                                                           * 20 names) */
+        ed_req(1, q, 4);
+        ed_service();
+        n = so_w - so_r;
+        midi_out_event(0xFu | 0xF8u << 8);               /* the clock, */
+        midi_out_event(0x9u | 0x90u << 8 | 60u << 16 | 100u << 24);   /* a note, both queued behind the reply */
+        while (so_r != so_w || mo_r != mo_w) {
+            uint32_t m = ep1_fill(b), j;
+            for (j = 0; j < m; j += 4u)
+                if ((b[j] & 0xF0u) == 0u && first_note == 99)
+                    first_note = pk;
+            pk++;
+        }
+        printf("mesh: latency: a %u-event reply on cable 1, the clock and a note queued behind it: out in USB packet %u of %u"
+               " (0.5 ms a packet)\n", n, first_note, pk);
+        check(first_note == 0u && pk == (n + 2u + 15u) / 16u,
+              "item 7: latency: cable 0's clock and note go out first, beside cable 1's reply (no wait)");
+        {                                                 /* cable 0's SysEx (the update) as before: never split by a note */
+            static const uint8_t U[30] = {0xF0, 0x22, 0x24, 0x35, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+                                          18, 19, 20, 21, 22, 23, 24, 25, 0xF7};
+            uint32_t split = 0, seen_sx = 0;
+            sx_tx_cab = 0;
+            ota_wire_send(U, sizeof U);
+            midi_out_event(0x9u | 0x90u << 8 | 61u << 16 | 100u << 24);
+            while (so_r != so_w || mo_r != mo_w) {
+                uint32_t m = ep1_fill(b), j;
+                for (j = 0; j < m; j += 4u) {
+                    if ((b[j] & 15u) >= 4u && (b[j] & 15u) <= 7u)
+                        seen_sx++;
+                    else if (seen_sx < 10u)
+                        split = 1;
+                }
+            }
+            check(seen_sx == 10u && !split, "item 7: cable 0's SysEx (the update) still goes whole, before any note");
+        }
+    }
+    /* MS PATCHES: the list, the open patch read, a computer's patch put in, stored, renamed, erased; projects; LIVE; MUTE */
+    {
+        static int16_t keep[MESH_NV];
+        uint8_t big[160], used0 = mset.used;
+        uint32_t nb = 0, ok_get = 1, ok_put = 1, j;
+        char nm0[2][10];
+        memcpy(keep, mesh_v, sizeof keep), memcpy(nm0, mz_pname, sizeof nm0);
+        q[0] = MP_PAT_LIST;
+        ed_ask(1, q, 1);
+        check(ed_rx[5] == MESH_NBR_PAT && ed_rx[6] == MESH_NTPL && ed_rx[7] == 1u && !strcmp((char *)ed_rx + 8, MESH_TPL[0].name),
+              "item 7: PAT_LIST: the templates and the 8 user slots, each used / name");
+        q[0] = MP_PAT_GET, q[1] = MP_OPEN;
+        ed_ask(1, q, 2);
+        {
+            const uint8_t *p = ed_rx + 8;
+            ok_get = ed_rx[6] == 1u && ed_rx[7] == MID_MS_N && !strcmp((char *)p, mz_pname[0]);
+            p += strlen((char *)p) + 1;
+            for (j = 0; j < MID_MS_N; j++, p += 2)
+                ok_get &= ed_v14(p) == mesh_get(j);
+        }
+        check(ok_get, "item 7: PAT_GET: the open CARRIER's name and all its values");
+        big[nb++] = MP_PAT_PUT, big[nb++] = 1;            /* into the LINE: "lib saw", every value its minimum */
+        memcpy(big + nb, "lib saw", 8), nb += 8;
+        for (j = 0; j < MID_MS_N; j++) {
+            uint32_t u = (uint32_t)(MESH_MS[j].d.min + 8192);
+            big[nb++] = u & 127u, big[nb++] = u >> 7;
+        }
+        ed_ask(1, big, nb);
+        for (j = 0; j < MID_MS_N; j++)
+            ok_put &= j == MID_INPUT || mesh_get(MID_LINE + j) == MESH_MS[j].d.min;
+        check(ok_put && !strcmp(mz_pname[1], "LIB SAW") && ed_rx[6] == MID_MS_N,
+              "item 7: PAT_PUT: a computer's patch into the open LINE (its name in capitals, every value)");
+        q[0] = MP_PAT_STORE, q[1] = 7, q[2] = 1;
+        ed_ask(1, q, 3);
+        q[0] = MP_PAT_RENAME, q[1] = 7, memcpy(q + 2, "Bass", 5);
+        ed_ask(1, q, 7);
+        check((mset.used & 0x80u) && !strcmp(mset.pat[7].name, "BASS") && mset.pat[7].v[MID_LPCUT] == MESH_MS[MID_LPCUT].d.min,
+              "item 7: PAT_STORE then PAT_RENAME: user slot 8 holds the LINE's patch, named BASS");
+        q[0] = MP_PAT_ERASE, q[1] = 7;
+        ed_ask(1, q, 2);
+        check(!(mset.used & 0x80u) && ed_rx[6] == 0u, "item 7: PAT_ERASE: user slot 8 empty again");
+        mset.used = used0, mset_save();
+        q[0] = MP_PRJ_LIST;
+        ed_ask(1, q, 1);
+        check(ed_rx[5] == MESH_NPRJ && ed_rx[6] == mprj_used, "item 7: PRJ_LIST: the 4 projects, which are saved");
+        q[0] = MP_MUTE, q[1] = 2, q[2] = 1;
+        ed_ask(1, q, 3);
+        j = mz_muted(LN_MS);
+        q[0] = MP_LIVE;
+        ed_ask(1, q, 1);
+        check(j && ed_rxn == 16u && ed_rx[13] == 1u && ed_v14(ed_rx + 6) == song.g[G_BPM],
+              "item 7: MUTE from the editor (MS), LIVE: playing, BPM, the lanes' peaks and MUTEs, the LINE's peak");
+        q[0] = MP_MUTE, q[1] = 2, q[2] = 0;
+        ed_ask(1, q, 3);
+        memcpy(mesh_v, keep, sizeof keep), memcpy(mz_pname, nm0, sizeof nm0);
+    }
+    /* any value from the editor: clamped, the screens stay sane */
+    for (i = 0; i < 256u; i++) {
+        const mesh_id_t *m = mesh_id(i);
+        if (!m)
+            continue;
+        q[0] = MP_SET, q[1] = i & 127u, q[2] = i >> 7;
+        k = (uint32_t)(m->d.max + 1 + 8192);              /* (one past the top) */
+        q[3] = k & 127u, q[4] = (k >> 7) & 127u, q[5] = 1;
+        ed_ask(1, q, 6);
+        cab_ok &= !ed_rx_cab_bad && (m->kind == MK_ARP ? *mesh_arp_lref(1, i - MID_ARP) <= m->d.max : mesh_get(i) <= m->d.max);
+        if ((i & 15u) == 15u)
+            idle(2);
+    }
+    idle(5);
+    sane("item 7: every ID set past its top from the editor");
+    check(cab_ok, "item 7: every ID set past its top from the editor: clamped, the screens in bounds");
+    mesh_defaults();
+    mz_units_apply();
+    usb.config = usb_cfg0;
+    so_r = so_w, mo_r = mo_w;
+    idle(10);
+}
+#endif
+
 int main(int argc, char **argv)
 {
     uint32_t i, j;
     char n[64];
     outdir = argc > 1 ? argv[1] : "build/host";
+    setvbuf(stdout, NULL, _IONBF, 0);                /* (a fault's last line kept; Windows: no line buffering) */
 #ifdef HOST_DBGHELP
     host_win_init();
 #endif
@@ -1204,6 +1534,9 @@ int main(int argc, char **argv)
     for (i = 0; i < NTRK; i++)
         trk[i].nheld = 0;
     idle(20);
+#endif
+#if SMK_MIDI2
+    ed_test();                                           /* (item 7: the editor's port and protocol) */
 #endif
     /* random use */
     for (i = 0; i < 20000u; i++) {

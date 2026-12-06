@@ -1313,9 +1313,16 @@ UI_SMALL static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes b
     ed_send();
 }
 
+#if SMK_MESH_BUILD
+#include "mesh_proto.c"           /* Mewcoder Mesh: its own protocol (mesh-ui-spec.md §9.2), not SLOOP's commands above */
+#endif
 /* main loop: editor frames first; anything else stays for ota_service() */
 UI_SMALL static void ed_service(void)
 {
+#if SMK_MESH_BUILD
+    mp_service();
+}
+#else
     const uint8_t *p;
     uint32_t n;
     ed_sync();                                             /* v2 pushes (while watched) */
@@ -1336,3 +1343,4 @@ UI_SMALL static void ed_service(void)
         ed_handle(f, k);
     }
 }
+#endif

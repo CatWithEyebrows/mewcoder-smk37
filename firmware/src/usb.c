@@ -274,6 +274,17 @@ static volatile uint8_t sx_ready, sx_collect, sx_busy;
 static uint32_t sx_out_q[SXQ];
 static volatile uint32_t so_w, so_r;
 #endif
+/* Mewcoder Mesh: a second USB-MIDI port, the editor's (cable 1; mesh-ui-spec.md §9.6): a DAW keeps port 1 (notes,
+ * clock, the CC map), the editor opens port 2 (SysEx only), so both run at once on Windows (one client a port). SysEx
+ * is assembled from one cable at a time and its reply goes out on the cable it came from; cable 1's notes and clock
+ * are ignored. FM-1 and the other builds: one port, byte-identical descriptors */
+#if SMK_MESH_BUILD && FELUCCA_OTA && !defined(FELUCCA_LOADER)
+#define SMK_MIDI2 1
+static uint8_t sx_cab, sx_frame_cab, sx_tx_cab;         /* the cable assembling, the frame's, the replies' (<< 4 in a
+                                                         * packet's byte 0) */
+#else
+#define SMK_MIDI2 0
+#endif
 
 /* MIDI rings: 4-byte USB-MIDI event packets */
 #define MQ 64u
@@ -301,11 +312,13 @@ static void midi_out_event(uint32_t pkt)            /* from the audio ISR */
 #define CDC_IF (2 + FELUCCA_UAC + SMK_UAC_IN_PROBE)
 #define UAC_AS_IF 2u
 #define UIN_AS_IF 3u                     /* SMK_UAC_IN_PROBE: the playback stream's interface (CDC after it) */
-#define CFG_LEN (101 + 74 * FELUCCA_CDC + 74 * FELUCCA_UAC + 3 * FELUCCA_UAC_48K + 74 * SMK_UAC_IN_PROBE)
+#define CFG_LEN (101 + 74 * FELUCCA_CDC + 74 * FELUCCA_UAC + 3 * FELUCCA_UAC_48K + 74 * SMK_UAC_IN_PROBE + 32 * SMK_MIDI2)
+#define MIDI2_BCD (0x40 * SMK_MIDI2)     /* (Mesh: + 0.40 with the editor's port, so the host reads the new descriptors) */
 #define USB_NIF (2 + FELUCCA_UAC + 2 * FELUCCA_CDC + SMK_UAC_IN_PROBE)
 #if FELUCCA_CDC
 static const uint8_t DEV_DESC[18] = {18, 1, 0x00, 0x02, 0xEF, 0x02, 0x01, 64, 0x09, 0x12, 0x01, 0x00,
-                                     0x01 + 0x10 * (FELUCCA_UAC + FELUCCA_UAC_48K) + UAC_BCD_AS, 0x03, 1, 2, 0, 1};   /* misc/IAD */
+                                     0x01 + 0x10 * (FELUCCA_UAC + FELUCCA_UAC_48K) + UAC_BCD_AS + MIDI2_BCD, 0x03, 1, 2, 0,
+                                     1};   /* misc/IAD */
 static const uint8_t CFG_DESC[] = {
     9, 2, CFG_LEN & 0xFF, CFG_LEN >> 8, USB_NIF, 1, 0, 0x80, 50,
     8, 0x0B, 0, 2 + FELUCCA_UAC + SMK_UAC_IN_PROBE, 1, 1, 0, 0,   /* IAD: audio + MIDI (IF 0-1, 0-2; the probe 0-3) */
@@ -314,7 +327,7 @@ static const uint8_t CFG_DESC[] = {
 #define FELUCCA_USB_PID 0x0001   /* the update loader is 0x0002 */
 #endif
 static const uint8_t DEV_DESC[18] = {18, 1, 0x10, 0x01, 0, 0, 0, 64, 0x09, 0x12, FELUCCA_USB_PID & 0xFF,
-                                     FELUCCA_USB_PID >> 8, 0x00 + 0x10 * (FELUCCA_UAC + FELUCCA_UAC_48K) + UAC_BCD_AS, 0x03,
+                                     FELUCCA_USB_PID >> 8, 0x00 + 0x10 * (FELUCCA_UAC + FELUCCA_UAC_48K) + UAC_BCD_AS + MIDI2_BCD, 0x03,
                                      1, 2, 0, 1};
 static const uint8_t CFG_DESC[] = {
     9, 2, CFG_LEN & 0xFF, CFG_LEN >> 8, USB_NIF, 1, 0, 0x80, 50,
@@ -342,15 +355,26 @@ static const uint8_t CFG_DESC[] = {
     9, 0x24, 1, 0x00, 0x01, 9, 0, 1, 1,
 #endif
     9, 4, 1, 0, 2, 1, 3, 0, 0,
-    7, 0x24, 1, 0x00, 0x01, 0x41, 0x00,
+    7, 0x24, 1, 0x00, 0x01, 0x41 + 32 * SMK_MIDI2, 0x00,
     6, 0x24, 2, 1, 1, 0,
     6, 0x24, 2, 2, 2, 0,
     9, 0x24, 3, 1, 3, 1, 2, 1, 0,
     9, 0x24, 3, 2, 4, 1, 1, 1, 0,
+#if SMK_MIDI2
+    6, 0x24, 2, 1, 5, 0,                                /* cable 1 (the editor's port): embedded IN jack 5, */
+    6, 0x24, 2, 2, 6, 0,                                /* external IN 6, */
+    9, 0x24, 3, 1, 7, 1, 6, 1, 0,                       /* embedded OUT 7 (from 6), */
+    9, 0x24, 3, 2, 8, 1, 5, 1, 0,                       /* external OUT 8 (from 5) */
+    9, 5, 0x01, 2, 64, 0, 0, 0, 0,
+    6, 0x25, 1, 2, 1, 5,                                /* EP1 OUT: embedded IN jacks 1, 5 (cables 0, 1) */
+    9, 5, 0x81, 2, 64, 0, 0, 0, 0,
+    6, 0x25, 1, 2, 3, 7,                                /* EP1 IN: embedded OUT jacks 3, 7 */
+#else
     9, 5, 0x01, 2, 64, 0, 0, 0, 0,
     5, 0x25, 1, 1, 1,
     9, 5, 0x81, 2, 64, 0, 0, 0, 0,
     5, 0x25, 1, 1, 3,
+#endif
 #if FELUCCA_UAC
     9, 4, UAC_AS_IF, 0, 0, 1, 2, 0, 0,                  /* IF2 audio streaming, alt 0: no bandwidth */
     9, 4, UAC_AS_IF, 1, 1, 1, 2, 0, 0,                  /* alt 1: the stream */
@@ -1198,6 +1222,9 @@ static void sysex_byte(uint8_t b)
             usb.ota_req = 1;
         else if (sx_collect && sx_pos) {
             sx_frame_len = sx_pos;
+#if SMK_MIDI2
+            sx_frame_cab = sx_cab;
+#endif
             RING_PUBLISH();
             sx_ready = 1;                               /* main loop: ota_take() / ed_service() */
         }
@@ -1213,6 +1240,27 @@ static void sysex_byte(uint8_t b)
 static void midi_in_event(uint32_t pkt)
 {
     uint32_t cin = pkt & 15u, st = (pkt >> 8) & 0xFFu;
+#if SMK_MIDI2
+    uint32_t cab = (pkt >> 4) & 15u;
+    if (cab > 1u)
+        return;                                        /* (no such cable) */
+    if (cin >= 4u && cin <= 7u) {                      /* SysEx: one cable at a time; an F0 takes over (never stuck) */
+        uint32_t k, nb = cin == 4u || cin == 7u ? 3u : cin == 6u ? 2u : 1u;
+        if (st == 0xF0u)
+            sx_cab = (uint8_t)cab;
+        else if (usb.sx_on && cab != sx_cab)
+            return;                                    /* the other port's, mid-frame: not ours */
+        for (k = 0; k < nb; k++)
+            sysex_byte((uint8_t)(pkt >> (8u * (k + 1u))));
+        return;
+    }
+    if (cab) {                                         /* the editor's port: SysEx only */
+        if (cin >= 8u)
+            usb.rx_bad++;
+        return;
+    }
+    if (st >= 0x80u && st < 0xF8u && sx_cab == 0u) {   /* (cable 0's status ends cable 0's SysEx only) */
+#else
     if (cin >= 4u && cin <= 7u) {                      /* SysEx */
         uint32_t k, nb = cin == 4u || cin == 7u ? 3u : cin == 6u ? 2u : 1u;
         for (k = 0; k < nb; k++)
@@ -1220,6 +1268,7 @@ static void midi_in_event(uint32_t pkt)
         return;
     }
     if (st >= 0x80u && st < 0xF8u) {                   /* channel / system common also ends a SysEx */
+#endif
         usb.sx_on = 0;
 #if FELUCCA_OTA
         sx_collect = 0;
@@ -1299,12 +1348,20 @@ static void ota_idle(void);
 static int ota_wire_send(const uint8_t *p, uint32_t n)   /* F0..F7 -> USB-MIDI SysEx packets */
 {
     uint32_t i = 0, t0 = ota_now_ms();
+#if SMK_MIDI2
+    uint32_t cab = (uint32_t)sx_tx_cab << 4;
+    sx_busy = !cab;                                     /* (cable 1's SysEx shares packets with cable 0: ep1_tx) */
+#else
     sx_busy = 1;
+#endif
     while (i < n) {
         uint32_t k = n - i >= 3u ? 3u : n - i, pkt;
         uint32_t cin = k == 3u && i + 3u < n ? 4u : k == 3u ? 7u : 4u + k;   /* 4 continues; 5/6/7 end */
         pkt = cin | (uint32_t)p[i] << 8 | (k > 1u ? (uint32_t)p[i + 1] << 16 : 0u) |
               (k > 2u ? (uint32_t)p[i + 2] << 24 : 0u);
+#if SMK_MIDI2
+        pkt |= cab;
+#endif
         while (so_w - so_r >= SXQ) {
             if (!*(volatile uint8_t *)&usb.config || ota_now_ms() - t0 > 200u) {
                 sx_busy = 0;
@@ -1327,12 +1384,61 @@ static int ota_frame_get(const uint8_t **p, uint32_t *n)
     RING_PUBLISH();                                     /* read the frame only after the flag */
     *p = sx_frame;
     *n = sx_frame_len;
+#if SMK_MIDI2
+    sx_tx_cab = sx_frame_cab;                           /* the reply: on the port the frame came from */
+#endif
     return 1;
 }
 static void ota_frame_done(void)
 {
     RING_PUBLISH();                                     /* done with the frame before the ISR may refill it */
     sx_ready = 0;
+}
+#endif
+
+#if SMK_MIDI2
+static uint32_t ep1_put(uint8_t *b, uint32_t n, uint32_t pkt)
+{
+    b[n] = (uint8_t)pkt;
+    b[n + 1] = (uint8_t)(pkt >> 8);
+    b[n + 2] = (uint8_t)(pkt >> 16);
+    b[n + 3] = (uint8_t)(pkt >> 24);
+    return n + 4u;
+}
+static uint32_t ep1_notes(uint8_t *b, uint32_t n)
+{
+    while (mo_r != mo_w && n < 64u) {
+        uint32_t pkt;
+        RING_PUBLISH();                                 /* the audio ISR (producer) can preempt us: */
+        pkt = midi_out_q[mo_r % MQ];                    /* slot read strictly between the index checks */
+        n = ep1_put(b, n, pkt);
+        RING_PUBLISH();
+        mo_r++;
+    }
+    return n;
+}
+/* one EP1 IN packet (64 bytes, 16 events). Cable 1's SysEx (the editor's) at the head shares the packet: cable 0's
+ * notes and clock first, the SysEx in the rest (each event carries its cable, so two cables may interleave), so a long
+ * editor reply never holds a note or a clock back by more than one packet (usb_poll, 2 kHz: 0.5 ms). Cable 0's SysEx
+ * (the update) as before: first, never split by notes */
+static uint32_t ep1_fill(uint8_t *b)
+{
+    uint32_t n = 0;
+    if (so_r != so_w && (sx_out_q[so_r % SXQ] & 0xF0u)) {
+        n = ep1_notes(b, 0);
+        while (so_r != so_w && (sx_out_q[so_r % SXQ] & 0xF0u) && n < 64u) {
+            n = ep1_put(b, n, sx_out_q[so_r % SXQ]);
+            so_r++;
+        }
+        return n;
+    }
+    while (so_r != so_w && n < 64u) {
+        n = ep1_put(b, n, sx_out_q[so_r % SXQ]);
+        so_r++;
+    }
+    if (!sx_busy && so_r == so_w)
+        n = ep1_notes(b, n);
+    return n;
 }
 #endif
 
@@ -1352,6 +1458,9 @@ static void ep1_tx(void)
         return;                                         /* previous packet still pending */
     if (csr & 0x80u)
         sie_wr(S_TXCSR1, csr & ~0x80u);
+#if SMK_MIDI2
+    n = ep1_fill(ep1tx);
+#else
 #if FELUCCA_OTA
     while (so_r != so_w && n < 64u) {                   /* SysEx first, never split by notes */
         uint32_t pkt = sx_out_q[so_r % SXQ];
@@ -1377,6 +1486,7 @@ static void ep1_tx(void)
         RING_PUBLISH();
         mo_r++;
     }
+#endif
     if (!n)
         return;
     fm1_usb_ep_send(1, ep1tx, n);

@@ -235,9 +235,9 @@ static const mesh_id_t MESH_ARP[MA_N] = {
     AID("FREE MS", F_INT, 20, 2000, 250, 0),
 };
 static uint32_t mesh_arp_lane(void) { return ma_lane_of(TSEL); }
-static int16_t *mesh_arp_ref(uint32_t i)                    /* the value an ARP ID is (GATE 2's: the BAR's) */
+static int16_t *mesh_arp_lref(uint32_t lane, uint32_t i)   /* the value an ARP ID is on a lane (GATE 2's: the BAR's) */
 {
-    ma_lane_t *L = &mal[mesh_arp_lane()];
+    ma_lane_t *L = &mal[lane & 1u];
     ma_bar_t *b = &L->bar[(uint32_t)L->v[MA_BAR] & 7u];
     static int16_t view;
     if (i == MA_BVAR)
@@ -250,9 +250,9 @@ static int16_t *mesh_arp_ref(uint32_t i)                    /* the value an ARP 
         return &L->v[i % MA_N];
     return &view;
 }
-static void mesh_arp_put(uint32_t i, int32_t v)
+static void mesh_arp_lput(uint32_t lane, uint32_t i, int32_t v)
 {
-    ma_lane_t *L = &mal[mesh_arp_lane()];
+    ma_lane_t *L = &mal[lane & 1u];
     ma_bar_t *b = &L->bar[(uint32_t)L->v[MA_BAR] & 7u];
     if (i == MA_BVAR)
         b->var = (uint8_t)v;
@@ -263,6 +263,8 @@ static void mesh_arp_put(uint32_t i, int32_t v)
     else
         L->v[i % MA_N] = (int16_t)v;
 }
+static int16_t *mesh_arp_ref(uint32_t i) { return mesh_arp_lref(mesh_arp_lane(), i); }   /* (the selected lane's) */
+static void mesh_arp_put(uint32_t i, int32_t v) { mesh_arp_lput(mesh_arp_lane(), i, v); }
 
 /* the descriptor of an ID; 0 for none */
 static const mesh_id_t *mesh_id(uint32_t id)
