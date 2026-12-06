@@ -94,6 +94,9 @@ static inline void *t5_far(void *p) { void *volatile q = p; return q; }
 #else
 #define UAC6 0
 #endif
+#ifndef SMK_MESH_BUILD
+#define SMK_MESH_BUILD 0                /* (core.h's default: the tests that include usb.c alone, uac6_test) */
+#endif
 #if SMK_UAC_PROBE && !UAC6
 #error "SMK_UAC_PROBE: an SMK-37 build with the USB audio input at 48 kHz"
 #endif
