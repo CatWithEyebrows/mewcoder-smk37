@@ -394,7 +394,9 @@ static int mesh_live(uint32_t id)
     if (id < MID_LINE + MID_MS_N)
         return (int)((mesh_line(id) ? MS_LIVE_L : MS_LIVE_C) >> (id & 0x3Fu) & 1u);
     return m->kind != MK_OWN || id == MID_VOCON || id == MID_HARMON || id == MID_LOOPLEN || id == MID_BRGRID ||
-           (id >= MID_SMODE && id <= MID_RRET);
+           (id >= MID_SMODE && id <= MID_RRET) || id == MID_GSWEEP || id == MID_LMS || id == MID_LLINE ||
+           id == MID_MLEN || id == MID_UNDO || id == MID_CHAIN || id == MID_ORDER || id == MID_INPAIR;   /* (ms_voice.c reads
+                                                           * these; UNDO: mesh_ui.c. Not built: DRY, the SLOTs) */
 }
 static void mesh_defaults(void)                            /* the own values to their defaults (a new project) */
 {

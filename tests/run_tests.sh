@@ -335,6 +335,8 @@ run "the offline editor (one file, nothing next to it); the offline site (sw.js,
 
 if command -v node >/dev/null 2>&1; then
     run "web pages: editor protocol, samples, packages, update protocol" node web/test_web.mjs
+    run "the Mesh editor: a page for every group, the firmware's replies read (tests/mesh_proto_vectors.json)" \
+        node web/test_mesh_editor.mjs
     rm -rf "$OUT/pwa-site" && python3 web/make_site.py build/felucca.fwsc 2.7 "$OUT/pwa-site" >/dev/null &&
         run "the site without internet in Chromium (skipped without Playwright)" node tests/pwa_test.mjs "$OUT/pwa-site"
 else

@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!-- Mewcoder Mesh editor (smk37-devtools mesh-ui-spec.md §9): one file, offline, Web MIDI. Driven by the firmware's
+     own Mesh ID table (DESC), so every ID the firmware reports has a control here; built by CI as <name>-editor.html
+     beside its .fwsc. Talks on the SMK-37's second USB-MIDI port (MIDIIN2 / MIDIOUT2: the editor's), so a DAW can
+     keep port 1. Colours: Catppuccin Mocha (MIT) neutrals and knob colours, the units' colours (§1a). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mewcoder Mesh editor</title>
+<style>
+:root {
+  --crust: rgb(17,17,27); --base: rgb(30,30,46); --s0: rgb(49,50,68); --s1: rgb(69,71,90); --ov1: rgb(127,132,156);
+  --sub1: rgb(186,194,222); --text: rgb(205,214,244); --red: rgb(243,139,168);
+  --k1: rgb(137,180,250); --k2: rgb(166,227,161); --k3: rgb(249,226,175); --k4: rgb(250,179,135);
+  --voc: rgb(230,70,200); --harm: rgb(70,200,230); --ms: rgb(250,205,40); --line: rgb(170,110,240); --perf: rgb(205,214,244);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--crust); color: var(--text); font: 14px/1.35 "Segoe UI", system-ui, sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 14px; background: var(--base); }
+header h1 { font-size: 16px; margin: 0 8px 0 0; letter-spacing: .04em; }
+header .build { color: var(--sub1); font-family: Consolas, monospace; }
+header select, header button, .btn { background: var(--s0); color: var(--text); border: 0; border-radius: 6px; padding: 6px 10px; font: inherit; cursor: pointer; }
+header button.go, .btn.go { background: var(--k1); color: var(--crust); }
+.btn:disabled { opacity: .4; cursor: default; }
+#status { color: var(--sub1); }
+#status.bad { color: var(--red); }
+nav { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 14px; background: var(--crust); border-bottom: 1px solid var(--s0); }
+nav button { background: var(--s0); color: var(--sub1); border: 0; border-radius: 6px; padding: 6px 12px; font: inherit; cursor: pointer; }
+nav button.on { background: var(--text); color: var(--crust); }
+main { padding: 14px; max-width: 1180px; }
+.tabs { display: flex; gap: 4px; margin-bottom: 10px; }
+.tabs button { background: var(--s0); color: var(--sub1); border: 0; border-radius: 6px; padding: 5px 14px; font: inherit; cursor: pointer; }
+.tabs button.on { color: var(--crust); }
+.title { display: inline-block; padding: 2px 10px; border-radius: 5px; color: var(--crust); font-weight: 600; margin: 4px 0 10px; }
+.sec { margin: 0 0 14px; }
+.sec h3 { margin: 0 0 6px; font-size: 13px; color: var(--sub1); font-weight: 600; letter-spacing: .05em; }
+.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.ctl { background: color-mix(in srgb, var(--kc) 22%, var(--base)); border-radius: 8px; padding: 8px 10px; min-height: 64px; }
+.ctl.dim { background: var(--s0); opacity: .55; }
+.ctl .lab { display: flex; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--sub1); }
+.ctl .lab b { color: var(--text); font-weight: 600; }
+.ctl .val { font-family: Consolas, monospace; color: var(--kc); white-space: nowrap; }
+.ctl.dim .val { color: var(--ov1); }
+.ctl input[type=range] { width: 100%; accent-color: var(--kc); margin: 8px 0 0; }
+.ctl select { width: 100%; margin-top: 6px; background: var(--s0); color: var(--text); border: 0; border-radius: 5px; padding: 4px; font: inherit; }
+.seg { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 6px; }
+.seg button { flex: 1 1 auto; background: var(--s0); color: var(--sub1); border: 0; border-radius: 5px; padding: 4px 6px; font: 12px inherit; cursor: pointer; }
+.seg button.on { background: var(--kc); color: var(--crust); }
+.lanes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+.lane { border-radius: 8px; padding: 10px; background: color-mix(in srgb, var(--uc) 22%, var(--base)); }
+.lane h4 { margin: 0 0 8px; color: var(--uc); font-size: 14px; display: flex; justify-content: space-between; }
+.meter { height: 10px; border-radius: 3px; background: var(--s0); overflow: hidden; }
+.meter i { display: block; height: 100%; width: 0; background: var(--uc); transition: width 60ms linear; }
+.lane.muted .meter i { background: var(--s1); }
+.lane button { margin-top: 8px; width: 100%; }
+.lane button.on { background: var(--red); color: var(--crust); }
+.live { color: var(--sub1); margin-bottom: 10px; font-family: Consolas, monospace; }
+table.list { border-collapse: collapse; width: 100%; }
+table.list td { padding: 5px 8px; border-bottom: 1px solid var(--s0); }
+table.list td.n { color: var(--ov1); width: 40px; }
+table.list .empty { color: var(--ov1); }
+.note { color: var(--ov1); font-size: 12px; margin: 6px 0 12px; }
+.hide { display: none !important; }
+@media (max-width: 760px) { .grid, .lanes { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>MEWCODER MESH</h1>
+  <span class="build" id="build">not connected</span>
+  <select id="pin" title="MIDI in (the editor's port: MIDIIN2)"></select>
+  <select id="pout" title="MIDI out (the editor's port: MIDIOUT2)"></select>
+  <button class="go" id="connect">Connect</button>
+  <span id="status"></span>
+</header>
+<nav id="nav"></nav>
+<main id="main"><p class="note">Connect the SMK-37 running Mewcoder Mesh, then choose its second MIDI port
+(on Windows MIDIIN2 / MIDIOUT2). A DAW can keep the first port; in Live leave Track, Sync and Remote off for the
+second.</p></main>
+<script>
+"use strict";
+// PROTO-BEGIN (web/test_mesh_editor.mjs runs this part in Node against the firmware's own replies)
+const EXPECT_BUILD = "__MESH_BUILD__";                    // CI writes the build's name here (mewcoder-mesh-<sha7>)
+const HDR = [0xF0, 0x7D, 0x4D, 0x53];
+const CMD = { INFO: 1, DESC: 2, GET: 3, SET: 4, WATCH: 5, CHANGED: 6, PING: 7, PAT_LIST: 8, PAT_LOAD: 9, PAT_STORE: 10,
+  PAT_GET: 11, PAT_PUT: 12, PRJ_LIST: 13, PRJ_LOAD: 14, PRJ_STORE: 15, PAT_RENAME: 16, PAT_ERASE: 17, LIVE: 18, MUTE: 19 };
+const OPEN_PATCH = 0x7E;                                  // PAT_GET: 0x7E the open CARRIER, 0x7F the open LINE
+const F_ENUM = 8;
+const v14 = v => { const u = Math.max(-8192, Math.min(8191, v | 0)) + 8192; return [u & 127, u >> 7]; };
+const rv14 = (b, i) => (b[i] | (b[i + 1] << 7)) - 8192;
+const idb = id => [id & 127, (id >> 7) & 1];
+const ascii = s => [...String(s)].map(c => c.charCodeAt(0) & 127).filter(c => c >= 32);
+const frame = (cmd, args = []) => [...HDR, cmd, ...args, 0xF7];
+function cstr(b, i) { let s = ""; while (i < b.length && b[i]) s += String.fromCharCode(b[i++]); return [s, i + 1]; }
+function parse(m) {                                       // one SysEx frame -> {cmd, ...} or null (not Mesh's)
+  if (m.length < 6 || m[0] !== 0xF0 || m[1] !== HDR[1] || m[2] !== HDR[2] || m[3] !== HDR[3] || m[m.length - 1] !== 0xF7) return null;
+  const cmd = m[4], b = m.slice(5, m.length - 1), r = { cmd };
+  let i = 0, s;
+  const id = () => { const v = b[i] | (b[i + 1] << 7); i += 2; return v; };
+  const val = () => { const v = rv14(b, i); i += 2; return v; };
+  const str = () => { [s, i] = cstr(b, i); return s; };
+  switch (cmd) {
+  case CMD.INFO:
+    r.name = str(); r.proto = b[i++]; r.type = b[i++]; r.rate = val() * 100; r.units = b[i++];
+    r.msN = b[i++]; r.line = b[i++]; r.gsweep = id(); r.end = id(); r.arp = id(); r.maN = b[i++];
+    r.groups = []; for (let n = b[i++], k = 0; k < n; k++) r.groups.push(str());
+    break;
+  case CMD.DESC:
+    r.id = id(); r.flags = b[i++]; r.exists = !!(r.flags & 1);
+    if (!r.exists) break;
+    r.live = !!(r.flags & 2); r.lane = !!(r.flags & 4); r.isLine = !!(r.flags & 8);
+    r.fmt = b[i++]; r.min = val(); r.max = val(); r.def = val(); r.group = b[i++]; r.page = b[i++];
+    r.label = str(); r.unit = str(); r.nn = b[i++]; r.first = b[i++];
+    r.names = []; while (i < b.length) r.names.push(str());
+    break;
+  case CMD.GET: case CMD.SET: case CMD.CHANGED:
+    r.id = id(); r.lane = b[i++]; r.value = val(); r.text = str();
+    break;
+  case CMD.WATCH: r.on = !!b[0]; break;
+  case CMD.PAT_LIST:
+    r.n = b[i++]; r.ntpl = b[i++]; r.items = [];
+    for (let k = 0; k < r.n; k++) { const used = !!b[i++]; r.items.push({ used, name: str(), tpl: k < r.ntpl }); }
+    r.open = [str(), str()];
+    break;
+  case CMD.PAT_LOAD: r.k = b[0]; r.side = b[1]; r.used = !!b[2]; break;
+  case CMD.PAT_STORE: r.k = b[0]; r.side = b[1]; break;
+  case CMD.PAT_GET:
+    r.k = b[i++]; r.used = !!b[i++]; r.nv = b[i++]; r.name = str(); r.values = [];
+    while (r.used && i + 1 < b.length) r.values.push(val());
+    break;
+  case CMD.PAT_PUT: r.side = b[0]; r.count = b[1]; break;
+  case CMD.PRJ_LIST: r.n = b[0]; r.used = b[1]; r.playing = !!b[2]; break;
+  case CMD.PRJ_LOAD: case CMD.PRJ_STORE: r.k = b[0]; r.ok = !!b[1]; break;
+  case CMD.PAT_RENAME: case CMD.PAT_ERASE: r.k = b[0]; r.used = !!b[1]; break;
+  case CMD.LIVE:
+    r.playing = !!b[i++]; r.bpm = val(); r.lanes = [];
+    for (let k = 0; k < 3; k++) { r.lanes.push({ pk: b[i], mute: !!b[i + 1] }); i += 2; }
+    r.linePk = b[i++];
+    break;
+  case CMD.MUTE: r.lane = b[0]; r.on = !!b[1]; break;
+  }
+  return r;
+}
+const req = {                                             // the requests' frames
+  info: () => frame(CMD.INFO),
+  desc: (id, first = 0) => frame(CMD.DESC, [...idb(id), first & 127]),
+  get: (id, lane = 0) => frame(CMD.GET, [...idb(id), lane & 1]),
+  set: (id, v, lane = 0) => frame(CMD.SET, [...idb(id), ...v14(v), lane & 1]),
+  watch: on => frame(CMD.WATCH, [on ? 1 : 0]),
+  patList: () => frame(CMD.PAT_LIST),
+  patLoad: (k, side) => frame(CMD.PAT_LOAD, [k, side ? 1 : 0]),
+  patStore: (slot, side) => frame(CMD.PAT_STORE, [slot, side ? 1 : 0]),
+  patGet: k => frame(CMD.PAT_GET, [k]),
+  patPut: (side, name, values) => frame(CMD.PAT_PUT, [side ? 1 : 0, ...ascii(name).slice(0, 9), 0, ...values.flatMap(v14)]),
+  patRename: (slot, name) => frame(CMD.PAT_RENAME, [slot, ...ascii(name).slice(0, 9), 0]),
+  patErase: slot => frame(CMD.PAT_ERASE, [slot]),
+  prjList: () => frame(CMD.PRJ_LIST),
+  prjLoad: k => frame(CMD.PRJ_LOAD, [k]),
+  prjStore: k => frame(CMD.PRJ_STORE, [k]),
+  live: () => frame(CMD.LIVE),
+  mute: (lane, on) => frame(CMD.MUTE, [lane, on ? 1 : 0]),
+};
+// one request at a time: its reply is the next frame with its command (and ID); CHANGED goes to onPush
+class Session {
+  constructor(send) { this.send = send; this.q = []; this.cur = null; this.onPush = null; this.chain = Promise.resolve(); }
+  ask(bytes, timeout = 900) {
+    const p = this.chain.then(() => new Promise((res, rej) => {
+      const t = setTimeout(() => { this.cur = null; rej(new Error("no reply")); }, timeout);
+      this.cur = { cmd: bytes[4], id: [CMD.DESC, CMD.GET, CMD.SET].includes(bytes[4]) ? bytes[5] | (bytes[6] << 7) : -1,
+        done: r => { clearTimeout(t); this.cur = null; res(r); } };
+      this.send(bytes);
+    }));
+    this.chain = p.catch(() => {});
+    return p;
+  }
+  recv(m) {
+    const r = parse(m);
+    if (!r) return;
+    if (r.cmd === CMD.CHANGED) { if (this.onPush) this.onPush(r); return; }
+    if (this.cur && this.cur.cmd === r.cmd && (this.cur.id < 0 || this.cur.id === r.id)) this.cur.done(r);
+  }
+  async describe(id) {                                    // one ID's DESC, its names asked again from where a reply stopped
+    const d = await this.ask(req.desc(id, 0));
+    if (!d.exists) return null;
+    while (d.names.length < d.nn) {
+      const more = await this.ask(req.desc(id, d.names.length));
+      if (!more.names.length) break;
+      d.names.push(...more.names);
+    }
+    return d;
+  }
+}
+// PROTO-END
+
+/* ------------------------------------------------------------------ the pages --- */
+const UNIT = { VOC: "var(--voc)", HARM: "var(--harm)", MS: "var(--ms)", LINE: "var(--line)", PERFORM: "var(--perf)" };
+const KNOB = ["var(--k1)", "var(--k2)", "var(--k3)", "var(--k4)"];
+const MS_PAGES = ["VOICE", "OSC", "FILTERS", "ENVELOPES", "MG / PLAY", "GATE / OUT", "PATH / ESP", "SWEEP"];
+const ARP_PAGES = ["ARP", "ARP 2", "ARP 3", "VARY", "MOVES", "MOVES 2", "NOTES", "INPUT", "GATE", "GATE 2", "EUCLID", "VEL", "FREE"];
+// every firmware group has a page (web/test_mesh_editor.mjs: the CI coverage check); a group the firmware adds later
+// gets a generic page of its own (mesh-ui-spec.md §9.1)
+const PAGES = [
+  { key: "HOME", groups: ["HOME", "LEVELS"], unit: "PERFORM", special: "home" },
+  { key: "MS", groups: ["CARRIER", "LINE"], unit: "MS", tabs: ["CARRIER", "LINE"] },
+  { key: "MS PATCHES", groups: [], unit: "MS", special: "patches" },
+  { key: "VOC", groups: ["VOC"], unit: "VOC" },
+  { key: "HARM", groups: ["HARM"], unit: "HARM" },
+  { key: "FX", groups: ["STAGE", "FX", "SENDS"], unit: "PERFORM" },
+  { key: "ARP", groups: ["ARP"], unit: "MS", lanes: ["SEQ MS", "SEQ HARM"] },
+  { key: "PERFORM", groups: ["PERFORM"], unit: "PERFORM" },
+  { key: "SCALE / CHORD", groups: ["CHORD"], unit: "PERFORM" },
+  { key: "INPUT", groups: ["INPUT"], unit: "LINE" },
+  { key: "SLOTS", groups: ["SLOTS"], unit: "PERFORM" },
+  { key: "ABOUT", groups: [], unit: "PERFORM", special: "about" },
+];
+
+const $ = id => document.getElementById(id);
+const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
+let midi = null, inP = null, outP = null, S = null, info = null, page = "HOME", tab = 0, lane = 0;
+const desc = new Map();                                   // id -> DESC
+const vals = new Map();                                   // "id:lane" -> {value, text}
+const ctls = new Map();                                   // "id:lane" -> update(value, text)
+const touched = new Map();                                // "id:lane" -> ms of the editor's last move (pushes held a moment)
+let pending = new Map(), liveTimer = 0, watchTimer = 0;
+
+function status(t, bad) { const s = $("status"); s.textContent = t; s.classList.toggle("bad", !!bad); }
+function ports() {
+  const fill = (sel, list, pref) => {
+    sel.innerHTML = "";
+    let pick = null;
+    for (const p of list) { const o = el("option", null, p.name); o.value = p.id; sel.append(o); if (!pick && pref.test(p.name)) pick = p.id; }
+    if (pick) sel.value = pick;
+  };
+  fill($("pin"), [...midi.inputs.values()], /MIDIIN2|\b2 \(|port 2/i);
+  fill($("pout"), [...midi.outputs.values()], /MIDIOUT2|\b2 \(|port 2/i);
+}
+async function connect() {
+  try {
+    if (!midi) { midi = await navigator.requestMIDIAccess({ sysex: true }); midi.onstatechange = ports; ports(); if (!inP) status("choose the editor's port, then Connect"); }
+  } catch (e) { status("Web MIDI with SysEx is needed (Chrome or Edge)", true); return; }
+  if (inP) inP.onmidimessage = null;
+  inP = midi.inputs.get($("pin").value); outP = midi.outputs.get($("pout").value);
+  if (!inP || !outP) { status("choose the MIDI ports", true); return; }
+  try { await inP.open(); await outP.open(); } catch (e) { status("the port is busy (a DAW holds it?): use the second port", true); return; }
+  S = new Session(b => outP.send(b));
+  S.onPush = r => applyValue(r);
+  inP.onmidimessage = e => S.recv([...e.data]);
+  status("asking the unit...");
+  try { info = await S.ask(req.info(), 1500); }
+  catch (e) { info = null; status("no Mesh reply on this port: is it Mewcoder Mesh, the editor's port (2)?", true); return; }
+  $("build").textContent = info.name;
+  if (!EXPECT_BUILD.startsWith("__") && EXPECT_BUILD !== info.name)
+    status(`this editor is for ${EXPECT_BUILD}; the unit runs ${info.name}`, true);
+  await loadTable();
+  clearInterval(watchTimer);
+  watchTimer = setInterval(() => S.ask(req.watch(1)).catch(() => {}), 1000);   // (WATCH ends after 3 s without a request)
+  await S.ask(req.watch(1)).catch(() => {});
+  if (!(!EXPECT_BUILD.startsWith("__") && EXPECT_BUILD !== info.name)) status(`connected: ${desc.size} controls`);
+  render();
+}
+async function loadTable() {
+  desc.clear(); vals.clear();
+  for (let id = 0; id < 256; id++) {
+    if (id % 16 === 0) status(`reading the unit's controls... ${Math.round(id / 2.56)}%`);
+    const d = await S.describe(id).catch(() => null);
+    if (d) desc.set(id, d);
+  }
+  for (const [id, d] of desc) {
+    for (const ln of d.lane ? [0, 1] : [0]) {
+      const r = await S.ask(req.get(id, ln)).catch(() => null);
+      if (r) vals.set(`${id}:${ln}`, { value: r.value, text: r.text });
+    }
+  }
+}
+function applyValue(r) {
+  const k = `${r.id}:${r.lane}`;
+  vals.set(k, { value: r.value, text: r.text });
+  if (r.cmd === CMD.CHANGED && performance.now() - (touched.get(k) || 0) < 300) return;   // (the editor is moving it)
+  const u = ctls.get(k);
+  if (u) u(r.value, r.text);
+}
+function send(id, v, ln) {                                // a move: at most one SET an ID per 30 ms, the latest value wins
+  const k = `${id}:${ln}`;
+  touched.set(k, performance.now());
+  if (pending.has(k)) { pending.get(k).v = v; return; }
+  pending.set(k, { v });
+  setTimeout(() => {
+    const p = pending.get(k); pending.delete(k);
+    S.ask(req.set(id, p.v, ln)).then(applyValue).catch(() => status("no reply: reconnect?", true));
+  }, 30);
+}
+
+function control(id, d, ln, pos) {
+  const k = `${id}:${ln}`, v = vals.get(k) || { value: d.def, text: "" };
+  const c = el("div", "ctl" + (d.live ? "" : " dim"));
+  c.style.setProperty("--kc", KNOB[pos % 4]);
+  c.title = d.live ? `${d.label} (Mesh ID ${id})` : `${d.label}: not built yet (Mesh ID ${id})`;
+  const lab = el("div", "lab"), name = el("b", null, d.label), out = el("span", "val", v.text);
+  lab.append(name, out); c.append(lab);
+  let upd;
+  if (d.fmt === F_ENUM && d.names.length && d.names.length <= 5) {
+    const seg = el("div", "seg"), bs = d.names.map((n, i) => {
+      const b = el("button", null, n);
+      b.onclick = () => { bs.forEach(x => x.classList.remove("on")); b.classList.add("on"); send(id, d.min + i, ln); };
+      seg.append(b); return b;
+    });
+    upd = (val, text) => { bs.forEach((b, i) => b.classList.toggle("on", d.min + i === val)); out.textContent = text; };
+    c.append(seg);
+  } else if (d.fmt === F_ENUM && d.names.length) {
+    const s = el("select");
+    d.names.forEach((n, i) => { const o = el("option", null, n); o.value = d.min + i; s.append(o); });
+    s.onchange = () => send(id, +s.value, ln);
+    upd = (val, text) => { s.value = val; out.textContent = text; };
+    c.append(s);
+  } else {
+    const r = el("input"); r.type = "range"; r.min = d.min; r.max = d.max; r.step = 1;
+    r.oninput = () => send(id, +r.value, ln);
+    r.ondblclick = () => { r.value = d.def; send(id, d.def, ln); };
+    upd = (val, text) => { r.value = val; out.textContent = text; };
+    c.append(r);
+  }
+  upd(v.value, v.text);
+  ctls.set(k, upd);
+  return c;
+}
+function grid(ids, ln, title) {
+  const s = el("div", "sec");
+  if (title) s.append(el("h3", null, title));
+  const g = el("div", "grid");
+  ids.forEach((id, i) => g.append(control(id, desc.get(id), ln, i)));
+  s.append(g);
+  return s;
+}
+function groupIds(name) {
+  const gi = info ? info.groups.indexOf(name) : -1;
+  return [...desc.keys()].filter(id => desc.get(id).group === gi).sort((a, b) => a - b);
+}
+function allPages() {                                     // + a page for any group no page names (a newer firmware)
+  const named = new Set(PAGES.flatMap(p => p.groups));
+  const extra = (info ? info.groups : []).filter(g => !named.has(g)).map(g => ({ key: g, groups: [g], unit: "PERFORM" }));
+  return [...PAGES.slice(0, -1), ...extra, PAGES[PAGES.length - 1]];
+}
+function renderNav() {
+  const n = $("nav"); n.innerHTML = "";
+  for (const p of allPages()) {
+    const b = el("button", p.key === page ? "on" : "", p.key);
+    b.onclick = () => { page = p.key; tab = 0; render(); };
+    n.append(b);
+  }
+}
+function render() {
+  renderNav();
+  const m = $("main"); m.innerHTML = ""; ctls.clear();
+  clearInterval(liveTimer);
+  if (!info) { m.append(el("p", "note", "Not connected.")); return; }
+  const p = allPages().find(x => x.key === page) || PAGES[0];
+  const t = el("span", "title", p.key), unit = p.lanes && lane ? "HARM" : p.tabs && tab ? "LINE" : p.unit;   // (the lane's colour)
+  t.style.background = UNIT[unit] || UNIT.PERFORM; m.append(t);
+  if (p.special === "home") renderHome(m);
+  if (p.special === "patches") { renderPatches(m); return; }
+  if (p.special === "about") { renderAbout(m); return; }
+  if (p.tabs) {                                           // MS: CARRIER / LINE, the sections as the device's pages
+    const tb = el("div", "tabs");
+    p.tabs.forEach((n, i) => {
+      const b = el("button", i === tab ? "on" : "", n);
+      if (i === tab) b.style.background = i ? UNIT.LINE : UNIT.MS;
+      b.onclick = () => { tab = i; render(); }; tb.append(b);
+    });
+    m.append(tb);
+    const ids = groupIds(p.groups[tab]);
+    MS_PAGES.forEach((nm, pg) => { const s = ids.filter(id => desc.get(id).page === pg); if (s.length) m.append(grid(s, 0, nm)); });
+    return;
+  }
+  if (p.lanes) {                                          // ARP: SEQ MS / SEQ HARM, 4 a page as the device's
+    const tb = el("div", "tabs");
+    p.lanes.forEach((n, i) => {
+      const b = el("button", i === lane ? "on" : "", n);
+      if (i === lane) b.style.background = i ? UNIT.HARM : UNIT.MS;
+      b.onclick = () => { lane = i; render(); }; tb.append(b);
+    });
+    m.append(tb);
+    const ids = groupIds("ARP");
+    const pages = [...new Set(ids.map(id => desc.get(id).page))];
+    pages.forEach(pg => m.append(grid(ids.filter(id => desc.get(id).page === pg), lane, ARP_PAGES[pg] || `PAGE ${pg + 1}`)));
+    return;
+  }
+  for (const g of p.groups) { const ids = groupIds(g); if (ids.length) m.append(grid(ids, 0, p.groups.length > 1 ? g : null)); }
+}
+function renderHome(m) {
+  const live = el("div", "live", "");
+  const lanes = el("div", "lanes");
+  const L = [["VOC", UNIT.VOC, 0], ["HARM", UNIT.HARM, 1], ["MS", UNIT.MS, 2], ["LINE", UNIT.LINE, -1]];
+  const parts = L.map(([n, c, mu]) => {
+    const d = el("div", "lane"); d.style.setProperty("--uc", c);
+    const h = el("h4"); h.append(el("span", null, n)); d.append(h);
+    const mt = el("div", "meter"), bar = el("i"); mt.append(bar); d.append(mt);
+    let b = null;
+    if (mu >= 0) { b = el("button", "btn", "MUTE"); b.onclick = () => S.ask(req.mute(mu, !b.classList.contains("on"))).catch(() => {}); d.append(b); }
+    lanes.append(d);
+    return { d, bar, b };
+  });
+  m.append(live, lanes);
+  const poll = () => S.ask(req.live(), 400).then(r => {
+    live.textContent = `${r.playing ? "PLAYING" : "STOPPED"}   BPM ${r.bpm}   ${info.rate / 1000} kHz   ${info.type ? "MS-10" : "MS-20"}`;
+    r.lanes.forEach((x, i) => { parts[i].bar.style.width = `${x.pk * 100 / 127}%`; parts[i].d.classList.toggle("muted", x.mute); parts[i].b.classList.toggle("on", x.mute); });
+    parts[3].bar.style.width = `${r.linePk * 100 / 127}%`;
+  }).catch(() => {});
+  poll();
+  liveTimer = setInterval(() => { if (page === "HOME") poll(); }, 120);
+}
+async function renderPatches(m) {
+  m.append(el("p", "note", "The templates and your 8 slots on the unit; the library on this computer is files (save the open patch, load one into CARRIER or LINE)."));
+  const box = el("div"); m.append(box);
+  const lib = el("div", "sec"); lib.append(el("h3", null, "LIBRARY (THIS COMPUTER)"));
+  const row = el("div", "seg");
+  const save = side => async () => {
+    const r = await S.ask(req.patGet(OPEN_PATCH + side));
+    const ids = Array.from({ length: r.nv }, (_, i) => i);
+    const file = { mesh_patch: 1, name: r.name, values: Object.fromEntries(ids.map(i => [desc.get(i + (side ? info.line : 0))?.label + "#" + i, r.values[i]])), raw: r.values };
+    const a = el("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(file, null, 1)], { type: "application/json" }));
+    a.download = `${(r.name || "patch").trim().replace(/[^A-Za-z0-9 _-]/g, "_")}.meshpatch.json`; a.click();
+  };
+  const load = side => () => {
+    const f = el("input"); f.type = "file"; f.accept = ".json";
+    f.onchange = async () => {
+      try {
+        const j = JSON.parse(await f.files[0].text());
+        if (!j.mesh_patch || !Array.isArray(j.raw)) throw 0;
+        await S.ask(req.patPut(side, j.name || "LIBRARY", j.raw));
+        status(`loaded ${j.name} into ${side ? "LINE" : "CARRIER"}`); renderPatchList(box);
+      } catch (e) { status("not a Mesh patch file", true); }
+    };
+    f.click();
+  };
+  for (const [t, fn] of [["SAVE CARRIER", save(0)], ["SAVE LINE", save(1)], ["LOAD INTO CARRIER", load(0)], ["LOAD INTO LINE", load(1)]]) {
+    const b = el("button", null, t); b.onclick = fn; row.append(b);
+  }
+  lib.append(row); m.append(lib);
+  const prj = el("div", "sec"); m.append(prj);
+  renderPatchList(box); renderProjects(prj);
+}
+async function renderPatchList(box) {
+  const r = await S.ask(req.patList()).catch(() => null);
+  box.innerHTML = "";
+  if (!r) return;
+  box.append(el("div", "live", `OPEN: CARRIER ${r.open[0]}   LINE ${r.open[1]}`));
+  const t = el("table", "list");
+  r.items.forEach((it, k) => {
+    const tr = el("tr");
+    tr.append(el("td", "n", it.tpl ? "TPL" : `U${k - r.ntpl + 1}`));
+    tr.append(el("td", it.used ? "" : "empty", it.name));
+    const td = el("td"); const seg = el("div", "seg");
+    const btn = (txt, fn, off) => { const b = el("button", null, txt); b.disabled = !!off; b.onclick = async () => { await fn(); renderPatchList(box); }; seg.append(b); };
+    btn("LOAD CARRIER", () => S.ask(req.patLoad(k, 0)), !it.used);
+    btn("LOAD LINE", () => S.ask(req.patLoad(k, 1)), !it.used);
+    if (!it.tpl) {
+      const slot = k - r.ntpl;
+      btn("STORE CARRIER", () => S.ask(req.patStore(slot, 0)));
+      btn("STORE LINE", () => S.ask(req.patStore(slot, 1)));
+      btn("RENAME", () => { const n = prompt("Name (9 letters)", it.name); return n ? S.ask(req.patRename(slot, n)) : null; }, !it.used);
+      btn("ERASE", () => confirm(`Erase ${it.name}?`) ? S.ask(req.patErase(slot)) : null, !it.used);
+    }
+    td.append(seg); tr.append(td); t.append(tr);
+  });
+  box.append(t);
+}
+async function renderProjects(sec) {
+  const r = await S.ask(req.prjList()).catch(() => null);
+  sec.innerHTML = ""; sec.append(el("h3", null, "PROJECTS (ON THE UNIT)"));
+  if (!r) return;
+  if (r.playing) sec.append(el("p", "note", "Stop the unit to load or store a project."));
+  const seg = el("div", "seg");
+  for (let k = 0; k < r.n; k++) {
+    const used = (r.used >> k) & 1;
+    const l = el("button", null, `LOAD ${k + 1}`); l.disabled = !used || r.playing;
+    l.onclick = async () => { const x = await S.ask(req.prjLoad(k)); status(x.ok ? `loaded project ${k + 1}` : "refused (stop first?)", !x.ok); renderProjects(sec); };
+    const s = el("button", null, `STORE ${k + 1}${used ? "" : " (empty)"}`); s.disabled = r.playing;
+    s.onclick = async () => { if (used && !confirm(`Overwrite project ${k + 1}?`)) return; const x = await S.ask(req.prjStore(k), 3000); status(x.ok ? `stored project ${k + 1}` : "refused (stop first?)", !x.ok); renderProjects(sec); };
+    seg.append(l, s);
+  }
+  sec.append(seg);
+}
+function renderAbout(m) {
+  const t = el("table", "list");
+  const rows = [["Build", info.name], ["Protocol", info.proto], ["Rate", `${info.rate} Hz`], ["MS", info.type ? "MS-10" : "MS-20"],
+    ["Units", `${info.units & 1 ? "vocoder " : ""}${info.units & 2 ? "harmoniser" : ""}`], ["Controls", desc.size],
+    ["Editor for", EXPECT_BUILD.startsWith("__") ? "(a local copy)" : EXPECT_BUILD]];
+  for (const [a, b] of rows) { const tr = el("tr"); tr.append(el("td", "n", a), el("td", null, String(b))); t.append(tr); }
+  m.append(t);
+}
+$("connect").onclick = connect;
+if (!navigator.requestMIDIAccess) status("this browser has no Web MIDI: use Chrome or Edge", true);
+renderNav();
+</script>
+</body>
+</html>

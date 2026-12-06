@@ -663,6 +663,28 @@ static void ed_drain(uint32_t cab)                        /* the SysEx queue's p
     }
 }
 static int32_t ed_v14(const uint8_t *p) { return (int32_t)(p[0] | p[1] << 7) - 8192; }
+/* tests/mesh_proto_vectors.json: the firmware's own replies (INFO, every DESC, a SET), for web/test_mesh_editor.mjs to
+ * parse with the editor's code (the CI check that the editor reads what the firmware sends). Compared here; written
+ * with MESH_VECTORS_WRITE=1 after a deliberate protocol change */
+static char ed_vec[262144];
+static uint32_t ed_vn;
+static void ed_vec_s(const char *t)
+{
+    while (*t && ed_vn + 1u < sizeof ed_vec)
+        ed_vec[ed_vn++] = *t++;
+    ed_vec[ed_vn] = 0;
+}
+static void ed_vec_rx(void)                               /* the reply in ed_rx as "F0 7D .." */
+{
+    uint32_t i;
+    char h[4];
+    ed_vec_s("\"");
+    for (i = 0; i < ed_rxn; i++) {
+        snprintf(h, sizeof h, i ? " %02X" : "%02X", ed_rx[i]);
+        ed_vec_s(h);
+    }
+    ed_vec_s("\"");
+}
 static uint32_t ed_ask(uint32_t cab, const uint8_t *a, uint32_t na)   /* a request, its reply in ed_rx; its packets */
 {
     so_r = so_w;
@@ -738,6 +760,10 @@ static void ed_test(void)
     printf("mesh: editor INFO: %s, protocol %u, %u bytes\n", (const char *)ed_rx + 5, ed_rx[24], ed_rxn);
     check(!ed_rx_cab_bad && !memcmp(ed_rx + 5, "mewcoder-mesh-host", 19) && ed_rx[24] == MP_PROTO,
           "item 7: INFO: the build's name and the protocol version, on the editor's port");
+    ed_vn = 0;
+    ed_vec_s("{\n \"info\": ");
+    ed_vec_rx();
+    ed_vec_s(",\n \"desc\": {");
     /* DESC: every ID walked as the editor does (0..255, the names asked again from where a reply stopped) */
     for (i = 0; i < 256u; i++) {
         uint32_t first = 0, nn = 0, pk;
@@ -747,6 +773,15 @@ static void ed_test(void)
             uint32_t got = 0;
             q[0] = MP_DESC, q[1] = i & 127u, q[2] = i >> 7, q[3] = (uint8_t)first;
             pk = ed_ask(1, q, 4);
+            if (ed_rx[7] & 1u) {
+                char h[24];
+                if (first)
+                    snprintf(h, sizeof h, ", ");
+                else
+                    snprintf(h, sizeof h, "%s\n  \"%u\": [", ids ? "," : "", i);
+                ed_vec_s(h);
+                ed_vec_rx();
+            }
             maxpk = pk > maxpk ? pk : maxpk;
             cab_ok &= !ed_rx_cab_bad;
             if (!(ed_rx[7] & 1u)) {
@@ -775,7 +810,10 @@ static void ed_test(void)
         } while (first < nn);
         if (first < nn)
             names_ok = 0;
+        if (m)
+            ed_vec_s("]");
     }
+    ed_vec_s("\n },\n \"set_lms_64\": ");
     printf("mesh: editor DESC: %u IDs, the largest reply %u packets (the queue holds %u)\n", ids, maxpk, SXQ);
     check(ids == 2u * MID_MS_N + (MID_END - MID_GSWEEP) + MA_N && !nogroup && names_ok && cab_ok && maxpk < SXQ,
           "item 7: DESC: every Mesh ID described, each in a group, every name list whole, each reply fits the queue");
@@ -786,6 +824,24 @@ static void ed_test(void)
         ed_ask(1, q, 5);
         check(mesh_v[MID_LMS] == 64 && ed_rx[4] == MP_SET && ed_v14(ed_rx + 8) == 64 && !strcmp((char *)ed_rx + 10, ed_text(MID_LMS)),
               "item 7: SET MS level 64: set (mesh_set, as a knob), the reply with the device's own text");
+        ed_vec_rx();
+        ed_vec_s("\n}\n");
+        {
+            const char *vp = "tests/mesh_proto_vectors.json";
+            static char old[sizeof ed_vec];
+            FILE *f;
+            size_t on = 0;
+            if (getenv("MESH_VECTORS_WRITE") && (f = fopen(vp, "wb"))) {
+                fwrite(ed_vec, 1, ed_vn, f);
+                fclose(f);
+            }
+            if ((f = fopen(vp, "rb"))) {
+                on = fread(old, 1, sizeof old - 1u, f);
+                fclose(f);
+            }
+            check(on == ed_vn && !memcmp(old, ed_vec, ed_vn),
+                  "item 7: the firmware's replies match tests/mesh_proto_vectors.json (the editor's test reads them)");
+        }
         q[0] = MP_SET, q[1] = (MID_ARP + MA_GATE) & 127u, q[2] = (MID_ARP + MA_GATE) >> 7;
         q[3] = (77 + 8192) & 127, q[4] = (77 + 8192) >> 7, q[5] = 1;
         ed_ask(1, q, 6);

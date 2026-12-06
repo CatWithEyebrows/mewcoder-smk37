@@ -212,7 +212,10 @@ jobs:
           mkdir -p out/tools        # the backup prep and the installer (Python 3 with mido and python-rtmidi)
           cp tools/smk_backup_prep.py tools/fm1_install.py out/tools/
           # the editor of this branch, one file for the disk (the same for every model): open it in Chrome / Edge
-          if [ -n "$EDITOR_NAME" ]; then      # (as the releases: <name>.fwsc, <name>-editor.html)
+          if [ "${{ github.ref_name }}" = mesh ]; then   # (Mewcoder Mesh: its own editor, the build's name written in, so
+            sed "s/__MESH_BUILD__/$BUILD_NAME/" web/mesh-editor.html > "out/$EDITOR_NAME.html"   # it says a mismatch)
+            grep -q "\"$BUILD_NAME\"" "out/$EDITOR_NAME.html"
+          elif [ -n "$EDITOR_NAME" ]; then      # (as the releases: <name>.fwsc, <name>-editor.html)
             cp out/installer-pro/webapp/editor/sloop-editor.html "out/$EDITOR_NAME.html"
           else
           cp out/installer-pro/webapp/editor/sloop-editor.html "out/sloop-editor-$v.html"
