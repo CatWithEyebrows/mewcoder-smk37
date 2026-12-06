@@ -585,6 +585,45 @@ def backup_prep():
     shutil.rmtree(TMP, ignore_errors=True)
 
 
+class Bus:
+    """a MIDI backend with several devices on it (the owner keeps an FM-1 connected beside the SMK-37)"""
+
+    def __init__(self, *devs):
+        self.devs = devs
+
+    def input_names(self):
+        return [n for d in self.devs for n in d.input_names()]
+
+    output_names = input_names
+
+    def open(self, in_name, out_name):
+        for d in self.devs:
+            if d.connected and d.name == in_name:
+                return d.open(in_name, out_name)
+        raise IOError("no such port")
+
+
+def two_units():
+    """ROADMAP item 6 (a5a117d, 2026-12-05: exit 6 "FM-1_901"): after the reboot the FM-1 answered first; only the
+    device written to may be taken, waiting for the package's own identity"""
+    TMP.mkdir(parents=True, exist_ok=True)               # (the tests above removed it)
+    p = pkgfile("smk2.fwsc", package("SMK-37 Pro_900"))
+    image = I.logical_image(package("SMK-37 Pro_900"))
+    smk_ = FakeFM1(image, identity="SMK-37 Pro_016", name="Felucca", after_write="SMK-37 Pro_900",
+                   loader=("ota-SMK-37 Pro_900", "Felucca Update"))
+    fm1 = FakeFM1(image, identity="FM-1_901", name="M-VAVE FM-1")
+    rc, out, err = cli([p, "--yes", "--port", "Felucca"], Bus(fm1, smk_))
+    ok(rc == 0 and smk_.upgrades == 2 and fm1.upgrades == 0 and "runs SMK-37 Pro_900" in out,
+       "an FM-1 beside the SMK-37: the SMK installed and verified, the FM-1 never taken")
+    smk_ = FakeFM1(image, identity="SMK-37 Pro_016", name="Felucca", after_write="SMK-37 Pro_901",
+                   loader=("ota-SMK-37 Pro_900", "Felucca Update"))
+    fm1 = FakeFM1(image, identity="FM-1_901", name="M-VAVE FM-1")
+    rc, out, err = cli([p, "--yes", "--port", "Felucca"], Bus(fm1, smk_))
+    ok(rc == 6 and "SMK-37 Pro_901" in err and "FM-1" not in err.split("reports")[-1],
+       "... the SMK coming back as another identity: exit 6 naming the SMK's, not the FM-1's")
+
+
+two_units()
 backup_prep()
 
 print(f"INSTALL TESTS FAILED ({failed})" if failed else "install tests passed")

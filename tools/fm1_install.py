@@ -298,10 +298,15 @@ def handshake(link, tries=3):
     return None
 
 
+def port_base(name):
+    return re.sub(r"\s+\d+$", "", name or "")     # Windows numbers each port
+
+
 class Updater:
     def __init__(self, backend, port=None):
         self.backend = backend
         self.port = port
+        self.base = None        # the port of the device being written (its base name): looked at first after a restart
 
     def candidates(self, only_port):
         names = self.backend.input_names()
@@ -309,8 +314,12 @@ class Updater:
             mine = [n for n in names if self.port.lower() in n.lower()]
             if only_port:
                 return mine
-            return mine + [n for n in names if n not in mine and PORT_RE.search(n)]
-        return [n for n in names if PORT_RE.search(n)]
+            names = mine + [n for n in names if n not in mine and PORT_RE.search(n)]
+        else:
+            names = [n for n in names if PORT_RE.search(n)]
+        if self.base:           # (the written device's own port first: another unit on the bus answers too)
+            names = [n for n in names if port_base(n) == self.base] + [n for n in names if port_base(n) != self.base]
+        return names
 
     def find(self, want=None, only_port=True):
         """the first matching port that answers the handshake (and want(identity))"""
@@ -381,7 +390,7 @@ class Updater:
                                f"{served} requests; nothing was written")
         step("loader")
         time.sleep(DELAY["loader"])
-        ota = self.wait_for(lambda i: i.loader, DELAY["wait_loader"])
+        ota = self.wait_for(lambda i: i.loader and same_keyboard(i.text, dev.id.text), DELAY["wait_loader"])
         if not ota:
             raise InstallError("noloader", "the update loader did not appear. Replug the USB cable and "
                                            "run the install again: the FM-1 stays in update mode until it is done")
@@ -402,14 +411,18 @@ class Updater:
         step("write", 100)
 
     def verify(self, product, step):
+        """the written device back with the package's identity; another unit on the bus (an FM-1 beside the SMK-37:
+        the a5a117d exit 6, 2026-12-05) is never taken for it: only the same keyboard counts, its own port first"""
         step("reboot")
         time.sleep(DELAY["reboot"])
-        back = self.wait_for(lambda i: not i.loader, DELAY["wait_reboot"])
+        back = self.wait_for(lambda i: not i.loader and i.text == product, DELAY["wait_reboot"])
         if not back:
-            raise InstallError("noreturn", "the FM-1 did not come back: power-cycle it")
+            other = self.find(lambda i: not i.loader and same_keyboard(i.text, product), only_port=False)
+            if other:
+                other.link.close()
+                raise InstallError("mismatch", f"written, but the device reports {other.id.text} (expected {product})")
+            raise InstallError("noreturn", "the device did not come back: power-cycle it")
         back.link.close()
-        if back.id.text != product:
-            raise InstallError("mismatch", f"written, but the FM-1 reports {back.id.text} (expected {product})")
         step("done", back.id.text)
         return back.id.text
 
@@ -427,6 +440,7 @@ class Updater:
             dev.link.close()           # another firmware's loader: its image layout may differ
             raise InstallError("foreign", f"the FM-1 is in the update mode of another firmware ({dev.id.text}): "
                                           "finish that update with its own updater (M-UPGRADE), then install again")
+        self.base = port_base(dev.name)
         ota = dev if dev.id.loader else self.check(dev, image, step)
         self.write(ota, image, step)
         return self.verify(product, step)
