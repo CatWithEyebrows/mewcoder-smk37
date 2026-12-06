@@ -23,6 +23,7 @@ static void mesh_knobs(void);
 static void mesh_perf_knobs(void);
 static void mesh_pads(uint32_t h);
 static int mesh_pads_taken(void);
+static uint16_t mesh_pads_mask(void);
 static void mesh_leds(void);
 static void mesh_init(void);
 static uint8_t mesh_perf_up(void);               /* PARA held / locked: MS PERFORM over the page */

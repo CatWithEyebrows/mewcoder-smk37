@@ -7,7 +7,7 @@
 #define VP_SHOWN() 0
 #endif
 #if SMK_MESH_BUILD
-#define MESH_PADS() mesh_pads_taken()              /* Mewcoder Mesh: HOME's pads (mesh_ui.c) */
+#define MESH_PADS() mesh_pads_mask()               /* Mewcoder Mesh: the pads its pages take (mesh_ui.c) */
 #else
 #define MESH_PADS() 0
 #endif
@@ -348,7 +348,7 @@ UI_SMALL static void ui_leds(void)
                                                      * the HARMONY page whatever track is selected */
 #endif
     fm1_led[SMK_BTN_KNOB_BANK] = pick_pin || (int32_t)(fm1_ms - pick_k4_until) < 0;   /* KNOB BANK: picker pinned, PRESETS turning */
-    smk_pad_pick = (uint16_t)(pick_shown() || VP_SHOWN() || MESH_PADS() ? 0xFFFFu : 0u);   /* (these pads: no notes) */
+    smk_pad_pick = (uint16_t)(pick_shown() || VP_SHOWN() ? 0xFFFFu : MESH_PADS());   /* (these pads: no notes) */
     smk_pad_grid = (uint8_t)padgrid_on();          /* (steps and tiles: reading order) */
     if (ui.layer != LY_FX)
         pg2_on = 0, pg2_hold = 0;                  /* (page 2 closes with the punch page) */

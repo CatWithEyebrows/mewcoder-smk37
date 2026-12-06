@@ -103,7 +103,10 @@ static int32_t ms_drylv(void) { return mesh_v[MID_LMS]; }   /* bank A's MS: the 
 static void ms_block(void)
 {
     ms_pins();
+    ms_led[0] = ms_led_acc[0], ms_led[1] = ms_led_acc[1];   /* (the pads' LEDs: last block's, whole) */
+    memset(ms_led_acc, 0, sizeof ms_led_acc);
     ms_mgv = ms_ok ? ms_mg(0, 0) : 0;
+    ms_led_acc[0].mg = (int16_t)clamp(ms_mgv, -32767, 32767), ms_led_acc[0].mgph = ms_mgph[0];
 }
 
 static const uint8_t MF_MID[5] = {MID_VOCON, MID_HARMON, MID_CHAIN, MID_ORDER, MID_INPAIR};
@@ -255,6 +258,18 @@ static void ms_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vm
     hpc = ms_cut(ms_p(0, MID_HPCUT), mg, ms_p(0, MID_HPMG), eg2, ms_p(0, MID_HPEG)) + (sweep > 0 ? sweep * 520 : 0);
     lpc = ms_cut(ms_p(0, MID_LPCUT), mg, ms_p(0, MID_LPMG), eg2, ms_p(0, MID_LPEG)) + (sweep < 0 ? sweep * 520 : 0) +
           (vel - 64) * ms_p(0, MID_VELLPF) * 3 * MS_OCT / (63 * 127);
+    {                                       /* (the pads' LEDs, mesh-ui-spec.md 5.3a: the newest voice's cutoffs, the loudest EGs) */
+        ms_led_t *L = &ms_led_acc[0];
+        int32_t e1q = s->e1 >> 9, e2q = clamp(eg2, 0, 32767);
+        L->on = 1, L->gate |= (uint8_t)(v->gate != 0);
+        L->ve[(v - t->v) & (NVOICE - 1u)] = (int16_t)e2q;
+        if (e1q > L->e1)
+            L->e1 = (int16_t)e1q;
+        if (e2q > L->e2)
+            L->e2 = (int16_t)e2q;
+        if (v->age >= L->age)
+            L->age = v->age, L->hp = (int16_t)clamp(hpc, 0, 32767), L->lp = (int16_t)clamp(lpc, 0, 32767);
+    }
     k35_set(&ch, hpc, ms_p(0, MID_HPPEAK) * 258);
     k35_set(&cl, lpc, ms_p(0, MID_LPPEAK) * 258);
     hpon = !type && (hpc > 0 || ms_p(0, MID_HPPEAK));   /* (the HPF fully open: left out, its cost saved) */
@@ -309,6 +324,15 @@ static void ms_line(uint32_t k, int32_t *out, uint32_t n)
     lpc = ms_cut(ms_p(b, MID_LPCUT), mg, ms_p(b, MID_LPMG), 0, 0) + (sweep < 0 ? sweep * 520 : 0);
     k35_set(&ch, hpc, ms_p(b, MID_HPPEAK) * 258);
     k35_set(&cl, lpc, ms_p(b, MID_LPPEAK) * 258);
+    {                                       /* (the pads' LEDs: the LINE's MG, cutoffs; GATE: an input there) */
+        ms_led_t *L = &ms_led_acc[1];
+        int32_t pk = 0;
+        for (i = 0; i < n; i += 4u)
+            pk = out[i] > pk ? out[i] : -out[i] > pk ? -out[i] : pk;
+        L->on = 1, L->gate |= (uint8_t)(pk > 1500);
+        L->mg = (int16_t)clamp(mg, -32767, 32767), L->mgph = ms_mgph[1u + (k & 1u)];
+        L->hp = (int16_t)clamp(hpc, 0, 32767), L->lp = (int16_t)clamp(lpc, 0, 32767);
+    }
     for (i = 0; i < n; i++) {
         int32_t x = (int32_t)(((int64_t)out[i] * gi) >> 15), y;
         if (!type)
