@@ -1451,6 +1451,35 @@ static void m11_test(void)
     mesh_set(MID_LINE + MID_VCAMODE, 0), mesh_set(MID_LINE + MID_V1LVL, 0), mesh_set(MID_LINE + MID_PATH, 0);
     voc_inl = l, voc_inr = r, stem_feed = sf, stem_layout = sl, mesh_pcust = 0;
 }
+/* the owner's setup (2026-12-07): IN 1 MS, IN 2 VOICE > VOC, VOC + HARM on, PARALLEL, MS LEVEL 0, MS > HARM 72, a key
+ * held: the vocoder's pair (AUTO 1-2) vocodes the voice; and with IN 1 OFF the same */
+static void own_test(void)
+{
+    char t[200];
+    double e[6], a, b, c;
+    uint8_t l = voc_inl, r = voc_inr, sf = stem_feed, sl = stem_layout;
+    host_feed = 1, stem_feed = 1, mesh_pcust = 0, stem_layout = 3;
+    mesh_v[MID_LMS] = 0, mesh_set(MID_MSHARM, 72), mesh_set(MID_EXTLVL, 100), mesh_set(MID_V1LVL, 100);
+    mesh_v[MID_INPAIR] = 0;
+    voc_inl = VR_MSX, voc_inr = VR_T3;
+    sl_units(1, 1);
+    mesh_v[MID_CHAIN] = 1, mz_units_apply(), idle(8);
+    trk_note_on(&trk[VOC_TRK], 57u, 100u);
+    idle(6);
+    pr_rms(8, e), a = e[0];
+    voc_inl = VR_OFF;
+    idle(6);
+    pr_rms(8, e), b = e[0];
+    host_feed = 0;
+    idle(10);
+    pr_rms(8, e), c = e[0];
+    trk_note_off(&trk[VOC_TRK], 57u);
+    snprintf(t, sizeof t, "owner's setup: VOC pair %.0f (IN 1 MS), %.0f (IN 1 OFF), %.0f (no voice); mo %u %u %u", a, b, c,
+             mo_now[0], mo_now[1], mo_now[2]);
+    check(a > 300.0 && b > 300.0 && c < a * 0.05, t);
+    mesh_set(MID_MSHARM, 0), mesh_set(MID_EXTLVL, 0);
+    voc_inl = l, voc_inr = r, stem_feed = sf, stem_layout = sl;
+}
 static void slot_test(void)
 {
     char t[200], nm[40];
@@ -2232,7 +2261,8 @@ int main(int argc, char **argv)
         k8_test();                                       /* (K8: never the lane) */
         thr_test();                                      /* (VOC THRESHOLD: 1 dB) */
         rt_test();                                       /* (the routes as IDs) */
-        m11_test();                                      /* (§11: MS > HARM, IN > MS, the pairs, the LINE voice) */
+        m11_test();
+        own_test();                                      /* (§11: MS > HARM, IN > MS, the pairs, the LINE voice) */
         mesh_v[MID_VOCON] = mesh_v[MID_HARMON] = 0;
         mz_units_apply();
         idle(20);
