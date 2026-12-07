@@ -150,7 +150,7 @@ const CATS = "data:image/gif;base64,R0lGODlhxgHdAfcAAFXotULM/BTi9b/zPkLL/hXi9PzM
 const EXPECT_BUILD = "__MESH_BUILD__";                    // CI writes the build's name here (mewcoder-mesh-<sha7>)
 const HDR = [0xF0, 0x7D, 0x4D, 0x53];
 const CMD = { INFO: 1, DESC: 2, GET: 3, SET: 4, WATCH: 5, CHANGED: 6, PING: 7, PAT_LIST: 8, PAT_LOAD: 9, PAT_STORE: 10,
-  PAT_GET: 11, PAT_PUT: 12, PRJ_LIST: 13, PRJ_LOAD: 14, PRJ_STORE: 15, PAT_RENAME: 16, PAT_ERASE: 17, LIVE: 18, MUTE: 19 };
+  PAT_GET: 11, PAT_PUT: 12, PRJ_LIST: 13, PRJ_LOAD: 14, PRJ_STORE: 15, PAT_RENAME: 16, PAT_ERASE: 17, LIVE: 18, MUTE: 19, VDIAG: 20 };
 const OPEN_PATCH = 0x7E;                                  // PAT_GET: 0x7E the open CARRIER, 0x7F the open LINE
 const F_ENUM = 8;
 const v14 = v => { const u = Math.max(-8192, Math.min(8191, v | 0)) + 8192; return [u & 127, u >> 7]; };
