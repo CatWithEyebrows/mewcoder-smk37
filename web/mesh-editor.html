@@ -443,7 +443,12 @@ function flush(k) {
   if (!p || !S || lost) return;
   pending.delete(k); inflight.add(k);
   S.ask(req.set(p.id, p.v, p.ln)).then(r => { inflight.delete(k); applyValue(r); flush(k); })
-    .catch(() => { inflight.delete(k); if (!lost && !(S && S.dead)) status("no reply: reconnect?", true); });
+    .catch(() => {                                        // (no reply after the retries: the unit's own value read back
+      inflight.delete(k);                                 // and shown, so the screen never keeps a value the unit lacks)
+      if (lost || !S || S.dead) return;
+      status("a change did not reach the unit: its value shown again", true);
+      S.ask(req.get(p.id, p.ln)).then(r => applyValue(r)).catch(() => status("no reply: reconnect?", true));
+    });
 }
 const V = (id, ln = 0) => { const v = vals.get(`${id}:${ln}`); return v ? v.value : desc.has(id) ? desc.get(id).def : 0; };
 const T = (id, ln = 0) => { const v = vals.get(`${id}:${ln}`); return v && v.text != null ? v.text : ""; };
