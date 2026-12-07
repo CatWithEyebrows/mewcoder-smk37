@@ -693,41 +693,61 @@ function drawStage(s, w, h, st) {                         // the STAGE: a bar at
     i++;
   }
 }
-function drawFlow(s, w, h) {                              // HOME: the units as boxes, in the MODE and ORDER they run
-  const on = n => V(find("HOME", n)) > 0, mode = T(find("HOME", "MODE")) || "", ord = V(find("HOME", "ORDER"));
-  const chain = /CHAIN/i.test(mode) || V(find("HOME", "MODE")) === 0, vOn = on("VOC"), hOn = on("HARM");
-  const box = (x, y, bw, n, c, lit) => {
-    sv("rect", { x, y, width: bw, height: 34, rx: 7, fill: lit ? c : "var(--base)", stroke: c, "stroke-width": 2, opacity: lit ? 1 : 0.6 }, s);
-    txt(s, x + bw / 2, y + 22, n, lit ? "var(--crust)" : c, 13, "middle", 700);
+function drawFlow(s, w, h) {                              // HOME: the signal flow as it runs now (the routes, the units, the MS's paths)
+  const on = n => V(find("HOME", n)) > 0, vOn = on("VOC"), hOn = on("HARM");
+  const chain = V(find("HOME", "MODE")) === 0 && vOn && hOn, ord = V(find("HOME", "ORDER"));
+  const rn = id => id >= 0 ? desc.get(id).names[V(id) - desc.get(id).min] || "" : "";
+  const i1 = find("INPUT", "IN 1"), i2 = find("INPUT", "IN 2"), r1 = rn(i1), r2 = rn(i2);
+  const mh = find("HARM", "MS>HARM"), msl = find("LEVELS", "MS"), lp = find("LINE", "PATH");
+  const carr = r1 === "CARRIER" || r2 === "CARRIER", lineOn = (r1 === "LINE" || r2 === "LINE");
+  const BH = 28;
+  const box = (x, y, bw, n, c, lit, sub) => {
+    sv("rect", { x, y, width: bw, height: BH, rx: 7, fill: lit ? c : "var(--base)", stroke: c, "stroke-width": 2, opacity: lit ? 1 : 0.45 }, s);
+    txt(s, x + bw / 2, y + 19, n, lit ? "var(--crust)" : c, 12, "middle", 700);
+    if (sub) txt(s, x + bw / 2, y + BH + 11, sub, c, 9, "middle", 500);
   };
-  const wire = (x0, y0, x1, y1, c = "var(--s2)") => { sv("path", { d: `M${x0} ${y0}C${(x0 + x1) / 2} ${y0} ${(x0 + x1) / 2} ${y1} ${x1} ${y1}`, fill: "none", stroke: c, "stroke-width": 2.5 }, s); sv("circle", { cx: x1, cy: y1, r: 3, fill: c }, s); };
-  const cy = 58, bw = 92;
-  box(10, cy - 17, 70, "IN", RGB.LINE, true);
-  const i1 = find("INPUT", "IN 1"), i2 = find("INPUT", "IN 2");   // (where each input goes, under the box)
-  if (i1 >= 0) txt(s, 10, cy + 32, `1 > ${T(i1) || "-"}`, RGB.LINE, 10, "start", 600);
-  if (i2 >= 0) txt(s, 10, cy + 46, `2 > ${T(i2) || "-"}`, RGB.LINE, 10, "start", 600);
-  box(w - 90, cy - 17, 80, "MIX", RGB.PERFORM, true);
-  box(w / 2 - bw / 2 - 40, 4, 84, "MS", RGB.MS, true);
-  const first = ord ? ["HARM", RGB.HARM, hOn] : ["VOC", RGB.VOC, vOn], second = ord ? ["VOC", RGB.VOC, vOn] : ["HARM", RGB.HARM, hOn];
-  if (chain) {
-    const xa = 120, xb = w - 110 - bw;
-    box(xa, cy - 17 + 26, bw, first[0], first[1], first[2]); box(xb, cy - 17 + 26, bw, second[0], second[1], second[2]);
-    wire(80, cy, xa, cy + 26); wire(xa + bw, cy + 26, xb, cy + 26, first[1]); wire(xb + bw, cy + 26, w - 90, cy, second[1]);
-    txt(s, w / 2, h - 4, "CHAIN: one into the other", "var(--ov1)", 10, "middle", 400);
+  const wire = (x0, y0, x1, y1, c, lab, dash, f = 0.5) => {
+    sv("path", { d: `M${x0} ${y0}C${(x0 + x1) / 2} ${y0} ${(x0 + x1) / 2} ${y1} ${x1} ${y1}`, fill: "none", stroke: c, "stroke-width": 2.5, "stroke-dasharray": dash ? "5 4" : "none" }, s);
+    sv("circle", { cx: x1, cy: y1, r: 3, fill: c }, s);
+    if (lab) txt(s, x0 + (x1 - x0) * f, (f < 0.5 ? y0 : (y0 + y1) / 2) - 5, lab, c, 9, "middle", 600);
+  };
+  // columns: IN | MS, LINE | VOC, HARM | MIX
+  const xi = 10, xs = 200, xu = 470, xm = w - 90, bw = 96;
+  const yIn = h / 2 - BH / 2, yMs = 8, yLn = h - BH - 14, yV = 26, yH = h - BH - 34;
+  box(xi, yIn, 70, "IN", RGB.LINE, true, `1>${r1}  2>${r2}`);
+  const msLit = true;
+  box(xs, yMs, bw, "MS", RGB.MS, msLit);
+  box(xs, yLn, bw, "LINE", RGB.LINE, lineOn, lineOn && lp >= 0 && (V(lp) === 1 || V(lp) === 2) ? rn(lp) : lineOn ? "not filtered" : "");
+  box(xu, yV, bw, "VOC", RGB.VOC, vOn, vOn ? (carr ? "carrier: the input" : "carrier: the MS") : "off");
+  box(xu, yH, bw, "HARM", RGB.HARM, hOn, hOn ? "" : "off");
+  box(xm, yIn, 80, "MIX", RGB.PERFORM, true);
+  const inY = y => y + BH / 2, inR = xi + 70;
+  const toUnit = (r, k) => {                              // an input's route as wires
+    const y0 = inY(yIn) + (k ? 6 : -6), c = RGB.LINE, l = `IN ${k + 1}`;
+    const toV = () => wire(inR, y0, xu, inY(yV) - 4, c, l), toH = () => wire(inR, y0, xu, inY(yH) - 4, c, l);
+    if (r === "VOICE>VOC") toV();
+    else if (r === "VOICE>HARM") toH();
+    else if (r === "VOICE>BOTH") { if (vOn && hOn && chain) (ord ? toH : toV)(); else { if (vOn || !hOn) toV(); if (hOn) toH(); } }
+    else if (r === "MS") wire(inR, y0, xs, inY(yMs) + 6, c, l + " inside");
+    else if (r === "LINE") wire(inR, y0, xs, inY(yLn), c, l);
+    else if (r === "CARRIER") wire(inR, y0, xu, inY(yV) + 6, c, l + " carrier", true);
+  };
+  toUnit(r1, 0); if (r2 !== r1 || r1 === "MS" || r1 === "LINE") toUnit(r2, 1);
+  const msR = xs + bw;
+  if (vOn && !carr) wire(msR, inY(yMs) + 4, xu, inY(yV) + 6, RGB.MS, "carrier", false, 0.5);   // (the MS is the vocoder's carrier)
+  if (mh >= 0 && V(mh) > 0) wire(msR, inY(yMs) + 8, xu, inY(yH) + 6, RGB.MS, `MS>HARM ${V(mh)}`, false, 0.55);
+  const lv = msl >= 0 ? V(msl) : 0;
+  wire(msR, inY(yMs) - 4, xm, inY(yIn) - 8, RGB.MS, lv > 0 ? `MS LEVEL ${lv}` : "MS LEVEL 0: not in the mix", lv <= 0, 0.22);
+  if (lineOn) wire(xs + bw, inY(yLn), xm, inY(yIn) + 8, RGB.LINE, "");
+  if (chain) {                                            // (CHAIN: the head unit into the other, only the second to the mix)
+    const top = ord ? [yH, RGB.HARM] : [yV, RGB.VOC], bot = ord ? yV : yH;
+    wire(xu + bw, inY(top[0]), xu + bw + 40, inY(bot), top[1], "chain");
+    wire(xu + bw, inY(bot), xm, inY(yIn), ord ? RGB.VOC : RGB.HARM, "");
   } else {
-    const xm = w / 2 - bw / 2;
-    box(xm, 40, bw, "VOC", RGB.VOC, vOn); box(xm, 84, bw, "HARM", RGB.HARM, hOn);
-    wire(80, cy, xm, 57); wire(80, cy, xm, 101); wire(xm + bw, 57, w - 90, cy, RGB.VOC); wire(xm + bw, 101, w - 90, cy, RGB.HARM);
-    txt(s, w / 2, h - 4, "PARALLEL: side by side", "var(--ov1)", 10, "middle", 400);
+    if (vOn) wire(xu + bw, inY(yV), xm, inY(yIn) - 2, RGB.VOC, "");
+    if (hOn) wire(xu + bw, inY(yH), xm, inY(yIn) + 2, RGB.HARM, "");
   }
-  wire(w / 2 - bw / 2 + 2, 38, chain ? (ord ? w - 110 - bw + 20 : 140) : w / 2 - 30, chain ? cy + 9 : 40, RGB.MS);   // (the carrier into VOC)
-  wire(w / 2 - bw / 2 + 44, 21, w - 90, cy - 10, RGB.MS);                                                             // (MS LEVEL's dry voice)
-  const mh = find("HARM", "MS>HARM");                                                                                 // (MS > HARM: into the harmoniser)
-  if (mh >= 0 && V(mh) > 0) {
-    const hx = chain ? (ord ? 140 : w - 110 - bw + 20) : w / 2 - 30, hy = chain ? cy + 9 : 84;
-    wire(w / 2 - bw / 2 - 30, 38, hx, hy, RGB.HARM);
-    txt(s, w / 2 - bw / 2 - 40, 52, "MS>HARM", RGB.HARM, 9, "end", 600);
-  }
+  txt(s, w / 2, h - 2, chain ? "CHAIN: one unit into the other" : vOn && hOn ? "PARALLEL: side by side" : "", "var(--ov1)", 10, "middle", 400);
 }
 
 /* ---------------------------------------------------------------- the page frame --- */
@@ -935,7 +955,7 @@ function renderHome(m) {
     return { d, lv, b, hold: 0, ht: 0, c: RGB[u], sm };
   });
   m.append(lanes);
-  m.append(pic(900, 130, drawFlow));
+  m.append(pic(900, 170, drawFlow));
   m.append(renderRouting());
   const rt = [find("HOME", "MODE"), find("HOME", "ORDER")];
   const hid = groupIds("HOME").filter(i => !rt.includes(i)); if (hid.length) m.append(grid(hid, 0, "UNITS"));
@@ -985,8 +1005,25 @@ function renderRouting() {
   if (lp >= 0) box.append(segLine(lp, "LINE PATH", "var(--line)", v => (v === 1 || v === 2 ? "an input on LINE goes through the LINE's filters" : "an input on LINE is not filtered")));
   if (!box.children.length) { s.append(el("p", "note", "This firmware gives the editor no routes: set them on the unit (MENU > INPUT).")); return s; }
   s.append(box);
-  const mh = find("HARM", "MS>HARM");                   // (§11: the MS voice into the harmoniser, beside the routes)
-  if (mh >= 0) { const g = el("div", "grid"); g.append(control(mh, desc.get(mh), 0, 0, RGB.MS)); s.append(g); }
+  const mh = find("HARM", "MS>HARM"), msl = find("LEVELS", "MS");   // (§11: where the MS voice goes, its own row)
+  if (mh >= 0) {
+    const ms = el("div", "rrow"); ms.style.setProperty("--kc", "var(--ms)");
+    ms.append(el("span", "rl", "MS VOICE"));
+    const g = el("div", "grid");
+    if (msl >= 0) { const c = control(msl, desc.get(msl), 0, 0, RGB.MS); c.querySelector(".lab").textContent = "TO MIX"; g.append(c); }
+    { const c = control(mh, desc.get(mh), 0, 0, RGB.MS); c.querySelector(".lab").textContent = "TO HARM"; g.append(c); }
+    const out = el("span", "rn", "");
+    const where = () => {
+      const vOn = V(find("HOME", "VOC")) > 0, carr = [find("INPUT", "IN 1"), find("INPUT", "IN 2")].some(i => i >= 0 && desc.get(i).names[V(i) - desc.get(i).min] === "CARRIER");
+      const to = [];
+      if (vOn && !carr) to.push("the vocoder (its carrier)");
+      if (msl >= 0 && V(msl) > 0) to.push("the mix and its stem");
+      if (V(mh) > 0) to.push("the harmoniser");
+      out.textContent = to.length ? `the MS goes to: ${to.join(", ")}` : "the MS goes nowhere: turn TO MIX or TO HARM up" + (vOn ? "" : " (VOC is off: it is not the vocoder's carrier)");
+    };
+    where(); segLines.push(where); redraws.push(where);
+    ms.append(g, out); box.append(ms);
+  }
   s.append(el("p", "note", "VOICE>VOC: the vocoder's modulator. VOICE>HARM: the harmoniser's input. VOICE>BOTH: the unit heading the chain (both in PARALLEL). MS: inside the MS voice (its VCA, filters and EGs on the input; wherever the voice goes). LINE: through the LINE patch's filters (its VCA: DRONE, or TRIG / KEYS from the MS's keys). CARRIER: the vocoder's carrier in place of the MS voice. MS>HARM: the MS voice into the harmoniser (MS LEVEL 0: heard only harmonised)."));
   return s;
 }
