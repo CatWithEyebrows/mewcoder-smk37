@@ -253,15 +253,27 @@ static void track_lfo_tick(track_t *t)
 }
 
 /* voices the engine may use (POLY and UNISON): its cap, else all of them */
+#if SMK_MESH_BUILD
+#define MS_POLY 4u                                      /* track 3's voices (the MS voice, the vocoder's carrier) */
+#endif
 static uint32_t trk_nvoice(const track_t *t)
 {
     uint32_t c;
 #if SMK_UAC_IN_PROBE
     if (VOC_TRK_AUDIO(t))
+#if SMK_MESH_BUILD
+        return MS_POLY;                                 /* the carrier: the MS voice's cap (below) */
+#else
         return NPOLY;                                   /* the carrier: not the engine's cap */
+#endif
 #endif
 #if SMK_MESH_BUILD
     c = ENGINES[t->engine]->poly;                       /* (Mewcoder Mesh: no PHYS) */
+    if (t == &trk[VOC_TRK] && (!c || c > MS_POLY))
+        c = MS_POLY;                                    /* the MS voice: 4 (2026-12-07, ROADMAP next build 8c: ~0.24 ms
+                                                         * a voice on the unit, from the host's ratio to the vocoder's
+                                                         * 1.0 ms; on core 1 beside the vocoder: 8 voices put it at
+                                                         * 3.7 ms of 5.8, the shed firing, the UI starved) */
 #else
     c = ENGINES[t->engine] == &ENG_PHYS ? phys_poly(t) : ENGINES[t->engine]->poly;   /* (PHYS: by MODEL) */
 #endif

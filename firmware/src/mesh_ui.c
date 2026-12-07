@@ -399,17 +399,18 @@ static void mz_bottom_oct(int32_t d)               /* a bottom pad held + OCT- /
 }
 /* the lanes' MUTEs (HOME pads 9-12, under lanes 1-4; the owner, 2026-12-06): VOC the vocoded voice (track 3's MUTE: the
  * dry MS voice is MS's), HARM track 1's, MS the dry MS voice and the LINE (track 2); PERFORM has none (its meter: the
- * lanes it acts on). A tap toggles, held = momentary (released after 400 ms: back as it was) */
+ * lanes it acts on). A tap toggles, held = momentary (released after 400 ms: back as it was). VOC and HARM: mesh_lmute
+ * (smk_vocoder.h), the lane's output only, never the track's P_MUTE (that refused the carrier's notes) */
 static int mz_muted(uint32_t ln)
 {
-    return ln == LN_VOC ? trk[VOC_TRK].p[P_MUTE] != 0 : ln == LN_HARM ? trk[0].p[P_MUTE] != 0 : ln == LN_MS ? msd.mute != 0 : 0;
+    return ln == LN_VOC ? (mesh_lmute & 1u) != 0 : ln == LN_HARM ? (mesh_lmute & 2u) != 0 : ln == LN_MS ? msd.mute != 0 : 0;
 }
 static void mz_mute_set(uint32_t ln, int on)
 {
     if (ln == LN_VOC)
-        trk[VOC_TRK].p[P_MUTE] = (int16_t)on;
+        mesh_lmute = (uint8_t)(on ? mesh_lmute | 1u : mesh_lmute & ~1u);
     else if (ln == LN_HARM)
-        trk[0].p[P_MUTE] = (int16_t)on;
+        mesh_lmute = (uint8_t)(on ? mesh_lmute | 2u : mesh_lmute & ~2u);
     else if (ln == LN_MS)
         msd.mute = on, trk[1].p[P_MUTE] = (int16_t)on;
 }
@@ -839,9 +840,23 @@ static uint16_t mz_lc(uint32_t ln, uint32_t pct) { return mz_mix(LANE_RGB[ln][0]
  * ~1 s; a muted lane dim, its level still moving */
 #define MZ_FS 48000
 static uint8_t mzm_s[4], mzm_t[4], mzm_red[4];
+static int32_t mz_tpk[2];                               /* tracks 1, 2's peaks, taken (mz_pk_take) */
+static uint32_t mz_tpk_t;
+static void mz_pk_take(void)                            /* the mix keeps a track's peak until it is read and cleared (as
+                                                         * SLOOP's screens do, ui_draw.c): Mesh read it and never
+                                                         * cleared it, the HARM meter froze at its loudest (2026-12-07) */
+{
+    if (fm1_ms - mz_tpk_t < 20u)
+        return;
+    mz_tpk_t = fm1_ms;
+    mz_tpk[0] = trk[0].peak, trk[0].peak = 0;
+    mz_tpk[1] = trk[1].peak, trk[1].peak = 0;
+}
 static int32_t mz_lane_pk(uint32_t ln)
 {
-    int32_t a = msd.vpk, b = trk[0].peak, m = msd.pk > trk[1].peak ? msd.pk : trk[1].peak;
+    int32_t a, b, m;
+    mz_pk_take();
+    a = msd.vpk, b = mz_tpk[0], m = msd.pk > mz_tpk[1] ? msd.pk : mz_tpk[1];
     return ln == LN_VOC ? a : ln == LN_HARM ? b : ln == LN_MS ? m : (a > b ? (a > m ? a : m) : (b > m ? b : m));
 }
 static void mz_meters(void)
@@ -1172,6 +1187,43 @@ static void mz_meter(int32_t y, int32_t pk, uint32_t lid, uint16_t c)
  * 1-2 the units in signal order (ORDER swaps them, one greys when off; the arrow: lane 1 feeds lane 2), 3 MS (the carrier
  * and the line, the line's input level under it), 4 PERFORM; the selected lane a tile; the eight knobs' strip, K5-K8
  * the selected lane's */
+/* the VOC lane's levels that are heard (ROADMAP next build item 3: a dry voice at 0 dB was invisible on HOME): BYPASS,
+ * BRIDGING, ADDITION each while its selector (the VOCODER page) is on and its level not OFF, in the selector's colour,
+ * from x up to xr: the names, else two letters, else one. The x after them; x itself if none is heard */
+static int32_t mz_voc_levels(int32_t x, int32_t xr, int32_t y)
+{
+    static const char *const NM[3][3] = {{"BYP ", "BY ", "B "}, {"BRG ", "BR ", "G "}, {"ADD ", "AD ", "A "}};
+    static const uint8_t MI[3] = {MI_VDRY, MI_VBR, MI_VHF}, VO[3] = {VO_BYP, VO_BRG, VO_ADD};
+    char v[3][12];
+    uint32_t k, f, on = 0;
+    uint16_t c;
+    if (vpg.byp != VB_OFF && voc_dry % VOC_MIX_N)
+        on |= 1u;
+    if (vpg.brsel != VS_OFF && voc_bridge % VOC_BR_N)
+        on |= 2u;
+    if (vpg.addsel != VS_OFF && voc_hf % VOC_MIX_N)
+        on |= 4u;
+    if (!on)
+        return x;
+    for (k = 0; k < 3u; k++)
+        if ((on >> k) & 1u)
+            vp_nodb(v[k], mi_value(MI[k], &c), sizeof v[k]);
+    for (f = 0; f < 3u; f++) {                          /* (the widest form that fits) */
+        int32_t w = 0;
+        for (k = 0; k < 3u; k++)
+            if ((on >> k) & 1u)
+                w += text_w(&FONT_S, NM[k][f]) + text_w(&FONT_S, v[k]) + 6;
+        if (x + w - 6 <= xr || f == 2u)
+            break;
+    }
+    for (k = 0; k < 3u; k++)
+        if ((on >> k) & 1u) {
+            uint16_t oc = vp_optc(VO[k]);
+            x = cv_text(x, y, &FONT_S, NM[k][f], oc);
+            x = cv_text(x, y, &FONT_S, v[k], oc) + 6;
+        }
+    return x - 6;
+}
 static void mz_home_paint(void)
 {
     static const int32_t YS[4] = {38, 72, 106, 152}, HS[4] = {32, 32, 44, 32};
@@ -1212,17 +1264,21 @@ static void mz_home_paint(void)
                 cv_text(x, y, &FONT_S, "OFF", TE_G3);
             } else {
                 uint16_t vc;
-                const char *st = ln == LN_VOC ? (voc_mode % VM_N != VM_SAW ? "WAITING" : voc_fullhq ? "FULL  HQ" : "FULL")
-                                              : !hm_on ? "WAITING" : mi_value(MI_HINT, &vc);
-                cv_text(x, y, &FONT_S, st, sel ? C_WHITE : TE_G3);
-                if (both && !mesh_v[MID_CHAIN] && ((ln == LN_VOC) == (mesh_v[MID_ORDER] == 0)))
-                    cv_text(x + text_w(&FONT_S, st) + 8, y, &FONT_S, "> 2", TE_G3);   /* (the head: into lane 2) */
-                {                                       /* (the inputs it hears, right: item 16; none, amber) */
-                    uint32_t ui_ = mesh_unit_in(ln == LN_VOC ? 0u : 1u);
-                    const char *is = ui_ == 3u ? "IN 1+2" : ui_ == 2u ? "IN 2" : ui_ ? "IN 1" : "NO IN";
-                    cv_text(236 - text_w(&FONT_S, is), y, &FONT_S, is, ui_ ? (sel ? C_WHITE : TE_G3) : C_AMB);
-                }
-                mz_meter(y + 21, ln == LN_VOC ? msd.vpk : trk[0].peak, ln == LN_VOC ? MID_LVOC : MID_LHARM,
+                uint32_t ui_ = mesh_unit_in(ln == LN_VOC ? 0u : 1u);   /* (the inputs it hears, right: item 16; none,
+                                                         * amber) */
+                const char *is = ui_ == 3u ? "IN 1+2" : ui_ == 2u ? "IN 2" : ui_ ? "IN 1" : "NO IN";
+                int32_t xi = 236 - text_w(&FONT_S, is), xe = x;
+                int wait = ln == LN_VOC ? voc_mode % VM_N != VM_SAW : !hm_on;
+                const char *st = wait ? "WAITING" : ln == LN_VOC ? (voc_fullhq ? "FULL  HQ" : "FULL") : mi_value(MI_HINT, &vc);
+                if (ln == LN_VOC && !wait)
+                    xe = mz_voc_levels(x, xi - 6, y);   /* (BYPASS, BRIDGING, ADDITION heard: in the mode's place) */
+                if (xe == x)
+                    xe = cv_text(x, y, &FONT_S, st, sel ? C_WHITE : TE_G3);
+                if (both && !mesh_v[MID_CHAIN] && ((ln == LN_VOC) == (mesh_v[MID_ORDER] == 0)) &&
+                    xe + 8 + text_w(&FONT_S, "> 2") <= xi - 6)
+                    cv_text(xe + 8, y, &FONT_S, "> 2", TE_G3);   /* (the head: into lane 2) */
+                cv_text(xi, y, &FONT_S, is, ui_ ? (sel ? C_WHITE : TE_G3) : C_AMB);
+                mz_meter(y + 21, mz_lane_pk(ln), ln == LN_VOC ? MID_LVOC : MID_LHARM,
                          mz_muted(ln) ? TE_G3 : c);     /* (muted: the meter grey, item 4) */
             }
             if (pos == 0u && both && !mesh_v[MID_CHAIN]) {   /* (the chain's flow: lane 1 into lane 2) */
@@ -2177,7 +2233,13 @@ static uint32_t mz_sig(void)
     if (mz.scr == MZ_HOME) {
         mtr_update();
         s += (uint32_t)(mtr_lv[0] >> 2) * 1000373u + (uint32_t)(mtr_lv[1] >> 2) * 1000379u;
-    }
+        for (k = 0; k < 3u; k++) {                      /* (the lanes' meters, as drawn: they were not here, so HOME
+                                                         * moved them only when something else changed; 2026-12-07) */
+            int32_t pk = mz_lane_pk(k == 0u ? LN_VOC : k == 1u ? LN_HARM : LN_MS);
+            s = s * 31u + (pk > 0 ? mesh_isqrt((uint32_t)pk) * 144u / 219u : 0u) / 4u;
+        }
+        s = s * 31u + vpg.byp * 3u + vpg.brsel * 5u + vpg.addsel * 7u + voc_dry * 11u + voc_bridge * 13u + voc_hf * 17u;
+    }                                                   /* (the VOC lane's BYPASS / BRIDGING / ADDITION: item 3) */
     return s;
 }
 static uint8_t mz_was_shown;

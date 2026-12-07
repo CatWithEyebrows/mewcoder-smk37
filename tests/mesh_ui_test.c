@@ -990,6 +990,17 @@ static void ed_test(void)
               "item 7: MUTE from the editor (MS), LIVE: playing, BPM, the lanes' peaks and MUTEs, the LINE's peak");
         q[0] = MP_MUTE, q[1] = 2, q[2] = 0;
         ed_ask(1, q, 3);
+        {                                               /* VDIAG (next build item 4): 50 values, read only */
+            int16_t tr = trk[VOC_TRK].p[P_TRANS];
+            uint8_t lv = voc_level;
+            trk[VOC_TRK].p[P_TRANS] = -7, voc_level = 6;
+            q[0] = MP_VDIAG;
+            ed_ask(1, q, 1);
+            check(ed_rxn == 6u + 50u * 2u && ed_v14(ed_rx + 5 + 2 * 29) == -7 && ed_v14(ed_rx + 5 + 2 * 14) == 6 &&
+                  ed_v14(ed_rx + 5) == (int32_t)(song.cpu_q8 * 100u / 256u) && trk[VOC_TRK].p[P_TRANS] == -7,
+                  "item 4: VDIAG: CPU, the voice, the carrier, the output, the VOCODER page, TRANSPOSE (50 values)");
+            trk[VOC_TRK].p[P_TRANS] = tr, voc_level = lv;
+        }
         memcpy(mesh_v, keep, sizeof keep), memcpy(mz_pname, nm0, sizeof nm0);
     }
     /* any value from the editor: clamped, the screens stay sane */
@@ -1086,15 +1097,23 @@ static void outs_test(void)
     printf("mesh: item 11: pool %u samples (HARMONY %u): rings PUNCH 3 x %.2f s (WET/DRY/..), 3 x %.2f s (PER UNIT), HQ 3 x %.2f s\n",
            (unsigned)TP_POOL, (unsigned)TP_HM, r0, r1, r2);
     check(k, "item 11: STEREO / STEM PUNCH OFF: master 1.49 s; stem layouts: 3 rings (WET too), master 0.37 s / 93 ms (PER UNIT)");
-    /* AUTO (was PER UNIT): VOC the vocoded voice, HARM off: its pair WET (no LINE), MS the carrier (MS LEVEL 0: not in
-     * the mix, on its pair) */
+    /* AUTO (was PER UNIT): VOC the vocoded voice, HARM off: its pair WET (no LINE), MS the MS voice as the mix has it:
+     * MS LEVEL and MUTE (2026-12-07: at unity it played the carrier with MS's fader at 0) */
     stem_feed = 1, mesh_pcust = 0;
     stem_layout = 3, idle(12);
-    pr_rms(10, e);
-    snprintf(t, sizeof t, "item 11: AUTO: VOC %.0f / %.0f, HARM off: WET %.0f / %.0f, MS (the carrier, MS LEVEL 0) %.0f / %.0f",
-             e[0], e[1], e[2], e[3], e[4], e[5]);
-    check(e[0] > 300.0 && e[1] > 300.0 && e[2] > 300.0 && e[3] > 300.0 && e[4] > 300.0 && fabs(e[4] - e[5]) < 1.0 &&
-          mo_now[0] == PS_VOC && mo_now[1] == PS_WET && mo_now[2] == PS_MS, t);
+    {
+        int16_t lms = mesh_v[MID_LMS];
+        double e0[6];
+        mesh_v[MID_LMS] = 0, idle(8);
+        pr_rms(10, e0);
+        mesh_v[MID_LMS] = 100, idle(8);
+        pr_rms(10, e);
+        mesh_v[MID_LMS] = lms;
+        snprintf(t, sizeof t, "item 11: AUTO: VOC %.0f / %.0f, HARM off: WET %.0f / %.0f, MS %.0f / %.0f at MS LEVEL 100, %.0f at 0",
+                 e[0], e[1], e[2], e[3], e[4], e[5], e0[4]);
+        check(e[0] > 300.0 && e[1] > 300.0 && e[2] > 300.0 && e[3] > 300.0 && e[4] > 300.0 && fabs(e[4] - e[5]) < 1.0 &&
+              e0[4] < 1.0 && mo_now[0] == PS_VOC && mo_now[1] == PS_WET && mo_now[2] == PS_MS, t);
+    }
     sl_units(1, 1);
     hm_src = HM_SP, hm_note_on(55, HM_SP), hm_note_on(59, HM_SP), hm_note_on(62, HM_SP), hm_src = 0;
     idle(6);
@@ -1147,11 +1166,19 @@ static void outs_test(void)
     host_e_clear(), idle(10), r0 = host_rms();
     mesh_set(MID_MAIN, 1), idle(6);
     host_e_clear(), idle(10), r1 = host_rms();
-    mesh_set(MID_MAIN, 3), idle(6);
-    host_e_clear(), idle(10), r2 = host_rms();
-    mesh_set(MID_MAIN, 0), mz_mute_set(LN_VOC, 0);
-    snprintf(t, sizeof t, "item 11: MAIN OUT, VOC muted: WET rms %.0f, DRY %.0f (the input), SYNTH %.0f (the carrier)", r0, r1, r2);
-    check(r0 < 50.0 && r1 > 300.0 && r2 > 300.0, t);
+    {
+        int16_t lms = mesh_v[MID_LMS];
+        double r3;
+        mesh_set(MID_MAIN, 3), mesh_v[MID_LMS] = 0, idle(8);
+        host_e_clear(), idle(10), r3 = host_rms();
+        mesh_v[MID_LMS] = 100, idle(8);
+        host_e_clear(), idle(10), r2 = host_rms();
+        mesh_v[MID_LMS] = lms;
+        mesh_set(MID_MAIN, 0), mz_mute_set(LN_VOC, 0);
+        snprintf(t, sizeof t, "item 11: MAIN OUT, VOC muted: WET rms %.0f, DRY %.0f (the input), SYNTH %.0f (the MS voice at "
+                 "MS LEVEL 100), %.0f at 0", r0, r1, r2, r3);
+        check(r0 < 50.0 && r1 > 300.0 && r2 > 300.0 && r3 < 50.0, t);
+    }
     /* OUTPUTS: contact sheets */
     for (i = 0; i < 3u; i++) {
         stem_layout = (uint8_t)lays[i], usb_layout_mode = (uint8_t)lays[i];
@@ -1379,6 +1406,7 @@ static void m11_test(void)
     mesh_set(MID_V1LVL, 0), mesh_set(MID_V2LVL, 0), mesh_set(MID_NOISE, 0), mesh_set(MID_EXTLVL, 100);
     mesh_set(MID_LPCUT, 127), mesh_set(MID_HPCUT, 0), mesh_set(MID_E2REL, 0);
     voc_inl = voc_inr = VR_MSX;
+    mesh_v[MID_LMS] = 100;                              /* (the MS pair is the MS voice as heard: MS LEVEL up) */
     sl_units(0, 0);
     idle(6);
     pr_rms(6, e), r0 = e[4];
@@ -1392,6 +1420,7 @@ static void m11_test(void)
     trk_note_off(&trk[VOC_TRK], 57u);
     snprintf(t, sizeof t, "§11 IN > MS: the MS pair %.0f with a key, %.0f let go, %.0f with the input OFF", r0, r1, r2);
     check(r0 > 300.0 && r1 < r0 * 0.01 && r2 < r0 * 0.01, t);
+    mesh_v[MID_LMS] = 0;
     mesh_set(MID_V1LVL, 100), mesh_set(MID_EXTLVL, 0);
     /* AUTO with the LINE in use (an input on LINE, PATH FILTER, VCA DRONE): VOC + HARM split MS | LINE; VOC only: the
      * LINE on HARM's pair, the MS stereo */
@@ -1494,9 +1523,10 @@ static void slot_test(void)
     /* the MS voice dry alone: VOC, HARM off, MS LEVEL up */
     mesh_v[MID_LMS] = 100;
     sl_units(0, 0);
-    r0 = sl_rms(20);
+    r0 = sl_rms(80);                                     /* (80 frames: the voice's level wanders +-8 % over 20, at its
+                                                         * own pitch since TRANSPOSE is no preset's, 2026-12-07) */
     sl_set(0, MSA_MAIN, 0, 0, 0, 127, 0);
-    r1 = sl_rms(20);
+    r1 = sl_rms(80);
     snprintf(t, sizeof t, "slots: A on MAIN, both open: left out, the mix as it was (rms %.1f, %.1f)", r0, r1);
     check(r0 > 1000.0 && fabs(r1 - r0) <= r0 * 0.05 && !msl[0].run, t);   /* (left out: the code path skips it, !run;
                                                          * the rms moves as the voice runs on: 2-3 % between the
@@ -1506,13 +1536,13 @@ static void slot_test(void)
     snprintf(t, sizeof t, "slots: A's LPF in, nearly open: the level the input's, within 3 dB (rms %.1f of %.1f)", r2, r0);
     check(msl[0].run && r2 > r0 * 0.708 && r2 < r0 * 1.413, t);
     mesh_v[MSL_ID(0, MSL_LPCUT)] = 20;
-    r3 = sl_rms(20);
+    r3 = sl_rms(80);
     sl_set(0, MSA_MAIN, 0, 100, 0, 127, 0);
     r4 = sl_rms(20);
     snprintf(t, sizeof t, "slots: LP CUT 20 rms %.1f, HP CUT 100 rms %.1f (of %.1f): each closes", r3, r4, r0);
     check(r3 < r0 * 0.3 && r4 < r0 * 0.5, t);
     sl_set(0, MSA_MAIN, 1, 0, 0, 20, 0);
-    r5 = sl_rms(20);
+    r5 = sl_rms(80);
     snprintf(t, sizeof t, "slots: MAIN POST closes the mix as PRE does with no FX (rms %.1f, %.1f)", r5, r3);
     check(fabs(r5 - r3) < r3 * 0.05 + 2.0, t);
     sl_set(0, MSA_MAIN, 0, 0, 0, 127, 0);
@@ -1672,6 +1702,120 @@ static void slot_test(void)
     }
     sl_units(0, 0);
     host_feed = 0;
+}
+/* the next Mesh build (ROADMAP "THE NEXT MESH BUILD", 2026-12-07): the vocoder's level, SCALE, TRANSPOSE, track 3's
+ * voices, the HARM meter */
+static double nb_db(double *vin)                        /* the VOC pair against the voice in (IN 2, same scale), dB */
+{
+    double ev = 0, ei = 0;
+    uint32_t f, i;
+    idle(30);
+    for (f = 0; f < 40u; f++) {
+        frame();
+        for (i = 0; i < CTL; i++)
+            ev += (double)stem_stage[0][i] * stem_stage[0][i], ei += (double)mo_dry[1][i] * mo_dry[1][i];
+    }
+    *vin = sqrt(ei / (40.0 * CTL));
+    return ev > 0 && ei > 0 ? 10.0 * log10(ev / ei) : -99.0;
+}
+static void next_test(void)
+{
+    char t[220];
+    double d1, d3, vin;
+    uint32_t i, a;
+    uint8_t l = voc_inl, r = voc_inr, sf = stem_feed, sl = stem_layout, um = uin_mode, ua = uin.alt;
+    int16_t lvoc = mesh_v[MID_LVOC], lms = mesh_v[MID_LMS];
+    /* item 2: the vocoded voice +10 dB (Mesh): with the owner's values one key ~ -6 dB of the voice in, three keys
+     * ~ +4 (host, 2026-12-07); here the defaults */
+    stem_feed = 1, mesh_pcust = 0, stem_layout = 3, uin_mode = 1u, uin.alt = 1u;
+    mesh_set(MID_HARMON, 0), mesh_set(MID_VOCON, 1), mz_units_apply(), idle(10);
+    mesh_set(MID_LVOC, 112), mesh_v[MID_LMS] = 0, mz_mute_set(LN_VOC, 0);
+    voc_inl = VR_OFF, voc_inr = VR_T3, host_feed = 1;
+    trk[VOC_TRK].p[P_TRANS] = 0;
+    trk_note_on(&trk[VOC_TRK], 57u, 100u);
+    d1 = nb_db(&vin);
+    trk_note_on(&trk[VOC_TRK], 60u, 100u), trk_note_on(&trk[VOC_TRK], 64u, 100u);
+    d3 = nb_db(&vin);
+    printf("mesh: next 2: the vocoded voice against the voice in (rms %.0f): one key %+.1f dB, three %+.1f dB\n", vin, d1, d3);
+    check(vin > 1000.0 && d1 > -12.0 && d1 < 10.0 && d3 > d1 && d3 < 16.0,   /* (the defaults' brighter carrier: +7 / +13;
+                                                         * the owner's dark one -6 / +4) */
+          "next 2: the vocoded voice near the voice in (one key -12 .. +10 dB, three keys louder, under +16)");
+    /* 8c: track 3 four voices (the MS voice beside the vocoder on core 1) */
+    for (i = 0; i < 4u; i++)
+        trk_note_on(&trk[VOC_TRK], 67u + 2u * i, 100u);
+    idle(4);
+    for (i = a = 0; i < NVOICE; i++)
+        a += trk[VOC_TRK].v[i].active && trk[VOC_TRK].v[i].stage != 4u;
+    snprintf(t, sizeof t, "next 8c: seven keys on track 3, the vocoder on: %u voices sound (4 the cap)", a);
+    check(a == 4u, t);
+    for (i = 0; i < 4u; i++)
+        trk_note_off(&trk[VOC_TRK], 67u + 2u * i);
+    trk_note_off(&trk[VOC_TRK], 57u), trk_note_off(&trk[VOC_TRK], 60u), trk_note_off(&trk[VOC_TRK], 64u);
+    host_feed = 0, idle(20);
+    /* 8c: a bass preset's TRANSPOSE -24 not taken (the carrier at the keys' pitch) */
+    {
+        const engine_t *e = &ENG_ANALOG;
+        int16_t pp[P_COUNT];
+        uint32_t k, n = 0, ok = 1;
+        for (k = 0; k < e->npresets; k++) {
+            uint32_t x;
+            int has = 0;
+            for (x = 0; x + 1u < 8u; x += 2u)
+                has |= e->presets[k].x[x] == P_TRANS + 1;
+            if (!has)
+                continue;
+            memset(pp, 0, sizeof pp);
+            preset_extras(pp, &e->presets[k]);
+            ok &= pp[P_TRANS] == 0, n++;
+        }
+        snprintf(t, sizeof t, "next 8c: %u ANALOG presets carry TRANSPOSE: none sets it in Mesh (SCALE 2's)", n);
+        check(n >= 5u && ok, t);
+    }
+    /* 8c: SCALE: its pages, its knobs on the lane's track, again closes; held: no layer, no piano pads */
+    mesh_go(MZ_HOME), idle(2);
+    if (ly_lock != LY_PLAY)
+        layer_unlock(), idle(2);
+    pad_tap(0), idle(2);
+    {
+        int16_t r0 = trk[VOC_TRK].p[P_ROOT], t0 = trk[VOC_TRK].p[P_TRANS];
+        int ok, o[5];
+        tap(BT_SCALE), idle(3);
+        o[0] = cur_page()->fam == FAM_SCL && mz.scr == MZ_NONE && TSEL == &trk[VOC_TRK];
+        if (cur_page()->title[3])                       /* (it opens the SCALE page used last: page 1 for ROOT) */
+            tap(BT_LEFT), idle(3);
+        turn(4, r0 > 5 ? -2 : 2), idle(2);             /* (towards the middle: a value at its end does not move) */
+        o[1] = trk[VOC_TRK].p[P_ROOT] != r0;
+        tap(BT_RIGHT), idle(3);
+        turn(4, t0 > 0 ? -2 : 2), idle(2);
+        o[2] = trk[VOC_TRK].p[P_TRANS] != t0;
+        tap(BT_SCALE), idle(3);
+        o[3] = mz.scr == MZ_HOME;
+        press(BT_SCALE), idle(40);
+        o[4] = ui.layer == LY_PLAY && !smk_pad_piano;
+        release(BT_SCALE), idle(3);
+        ok = o[0] && o[1] && o[2] && o[3] && o[4];
+        printf("mesh: next 8c: SCALE steps: page %d ROOT %d TRANS %d closed %d held %d (page '%s' fam %u scr %u sel %u)\n",
+               o[0], o[1], o[2], o[3], o[4], cur_page()->title, (unsigned)cur_page()->fam, (unsigned)mz.scr, (unsigned)song.sel);
+        if (mz.scr != MZ_HOME)
+            tap(BT_SCALE), idle(3);
+        trk[VOC_TRK].p[P_ROOT] = r0, trk[VOC_TRK].p[P_TRANS] = t0;
+        check(ok && mz.scr == MZ_HOME, "next 8c: SCALE opens SCALE / SCALE 2 (ROOT, TRANSPOSE on the lane's track), again "
+                                       "closes; held: no layer, no piano pads");
+    }
+    /* 8e: the HARM meter falls back (the peak taken and cleared, as SLOOP's screens did) */
+    {
+        int32_t p1, p2;
+        trk[0].peak = 30000;
+        mz_tpk_t = fm1_ms - 100u, p1 = mz_lane_pk(LN_HARM);
+        idle(3);
+        mz_tpk_t = fm1_ms - 100u, p2 = mz_lane_pk(LN_HARM);
+        snprintf(t, sizeof t, "next 8e: the HARM meter: %d, then %d (not held at its loudest)", (int)p1, (int)p2);
+        check(p1 == 30000 && p2 < 3000, t);
+    }
+    mesh_set(MID_LVOC, lvoc), mesh_v[MID_LMS] = lms;
+    mesh_set(MID_VOCON, 0), mz_units_apply();
+    voc_inl = l, voc_inr = r, stem_feed = sf, stem_layout = sl, uin_mode = um, uin.alt = ua;
+    idle(10);
 }
 #endif
 int main(int argc, char **argv)
@@ -2263,6 +2407,7 @@ int main(int argc, char **argv)
         rt_test();                                       /* (the routes as IDs) */
         m11_test();
         own_test();                                      /* (§11: MS > HARM, IN > MS, the pairs, the LINE voice) */
+        next_test();                                     /* (the next build: level, SCALE, TRANSPOSE, voices, meter) */
         mesh_v[MID_VOCON] = mesh_v[MID_HARMON] = 0;
         mz_units_apply();
         idle(20);

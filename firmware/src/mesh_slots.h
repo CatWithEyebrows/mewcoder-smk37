@@ -117,8 +117,13 @@ static void msl_prep(uint32_t k, uint32_t a, int32_t pk, uint32_t n, int q15, ms
     hpc = mesh_v[b + MSL_HPCUT] * 258 + mod + (sw > 0 ? sw * 520 : 0);
     lpc = mesh_v[b + MSL_LPCUT] * 258 + mod + (sw < 0 ? sw * 520 : 0);
     s->hc = hpc, s->lc = lpc;
-    c->hp = hpc > 0 || mesh_v[b + MSL_HPPEAK] > 0;   /* (a section fully open, no PEAK: left out, its cost saved) */
-    c->lp = lpc < 127 * 258 || mesh_v[b + MSL_LPPEAK] > 0;
+    {   /* a section fully open by its OWN controls (CUT, PEAK, FOLLOW, LFO, the slot's SWEEP), no PEAK: left out, its
+         * cost saved, whatever the global SWEEP does (2026-12-07, the owner's unit: two open slots on HARM OUT and MAIN
+         * ran every block because the global SWEEP at HP 11 % pushed their HPF in: 1.44 ms a half, ~26 % CPU) */
+        int32_t so = clamp(mesh_v[k ? MID_SLOTB : MID_SLOTA], -64, 63);
+        c->hp = mesh_v[b + MSL_HPCUT] * 258 + mod + (so > 0 ? so * 520 : 0) > 0 || mesh_v[b + MSL_HPPEAK] > 0;
+        c->lp = mesh_v[b + MSL_LPCUT] * 258 + mod + (so < 0 ? so * 520 : 0) < 127 * 258 || mesh_v[b + MSL_LPPEAK] > 0;
+    }
     if (c->hp)
         k35_set(&c->ch, hpc, mesh_v[b + MSL_HPPEAK] * 258);
     if (c->lp)

@@ -24,7 +24,9 @@
 #if SMK_MESH_BUILD
 /* Mewcoder Mesh (mesh-ui-spec.md §3): ERASE on REC held, the roll on NOTE REPEAT held, no song layer (BT: SAVE); PARA
  * is MS PERFORM's (mesh_ui.c), ARP's tap its pages */
-static const uint8_t LAYER_BTN[LY_COUNT] = {NB, B_FX, B_REC, B_LFO, B_SEQ, B_SCL, B_GLO, NB};
+static const uint8_t LAYER_BTN[LY_COUNT] = {NB, B_FX, B_REC, B_LFO, B_SEQ, NB, B_GLO, NB};   /* (SCALE: no layer, a
+                                                         * plain button, ui_input.c: held it made the pads SLOOP's piano,
+                                                         * extra MS voices, core 1 over, the UI starved; 2026-12-07) */
 #else
 static const uint8_t LAYER_BTN[LY_COUNT] = {NB, B_FX, B_EDIT, B_ARP, B_SEQ, B_SCL, B_GLO, B_SAVE};
 #endif

@@ -175,6 +175,11 @@ static struct { int32_t glv, pk, vpk, mute; } msd __attribute__((section(".pool"
                                           * peaks; HOME's MS lane MUTE: the glide to nothing, item 4) */
 static int32_t ms_drylv(void);           /* (ms_voice.c: MS LEVEL, 0..127) */
 static void ms_pins(void);
+/* HOME's VOC and HARM lane MUTEs (bit 0 VOC, bit 1 HARM; mesh-ui-spec.md §11.7's level rule): what the lane outputs
+ * fades (fx.c gain_next), its track still plays. Not the tracks' P_MUTE: that refuses notes (voice.c trk_note_on), so a
+ * muted VOC lane stopped the carrier and the vocoder went silent (the owner's unit, 2026-12-07) */
+static uint8_t mesh_lmute;
+#define MESH_LMUTED(t) (((t) == &trk[VOC_TRK] && (mesh_lmute & 1u)) || ((t) == &trk[0] && (mesh_lmute & 2u)))
 /* the filter slots (mesh_slots.h, ROADMAP item 8): msl_where bit a (MSA_*) while a slot is on place a (ms_pins, every
  * block), so the places' hooks cost a test while none is */
 static uint8_t msl_where;
@@ -313,6 +318,14 @@ static uint8_t voc_dry;                  /* DRY: OFF */
 static uint8_t voc_hf = VOC_HF_DEF;      /* HF (speech addition) */
 #define VOC_LEVEL_N 11u
 static const int32_t VOC_LV_Q8[VOC_LEVEL_N] = {511, 722, 1020, 1441, 2035, 2875, 4061, 5737, 8104, 11447, 16170};
+#if SMK_MESH_BUILD
+/* Mesh: the vocoded voice +10 dB at every LEVEL (2026-12-07, ROADMAP next build item 2: host, the owner's 205 values,
+ * a voice on IN 2 and one key, TRANSPOSE 0: the vocoded voice 16 dB under the voice in (-6 dB with a chord); on the unit
+ * it needed +25 dB in Live). Now ~6 dB under it for one key, ~4 over for three; LEVEL adds up to +18 */
+#define VOC_LV(i) ((VOC_LV_Q8[i] * 809) >> 8)
+#else
+#define VOC_LV(i) VOC_LV_Q8[i]
+#endif
 static const int32_t VOC_MIX_Q15[VOC_MIX_N] = {0, 1036, 1464, 2067, 2920, 4125, 5827, 8231, 11626, 16423, 23197, 32767};
 static const uint8_t VOC_MIX_OLD[5] = {0, 5, 7, 9, 11};   /* (the old scale's OFF, -18, -12, -6, 0 dB on this one) */
 #define VOC_VS(x) ((int32_t)(((int64_t)(x) * VOICE_FS) >> 14))   /* the voice (Q15) on the track's scale */
@@ -666,7 +679,7 @@ static int32_t voc_tick(int32_t c, uint32_t j, const int32_t *bk, int32_t cf, ui
 {
     const int32_t *env = voc_ab[voc_aw ^ 1u].env[j];
     int32_t o = (int32_t)(((voc_bands(c << 4, 0, VOC_NB, env, bk, cf, mode, fill) >> 19) *
-                           VOC_LV_Q8[voc_level % VOC_LEVEL_N]) >> 8);
+                           VOC_LV(voc_level % VOC_LEVEL_N)) >> 8);
     if (voc_hf && vpg.addsel != VS_OFF)
         o += (int32_t)(((int64_t)VOC_VS(voc_ab[voc_aw ^ 1u].hf[j] >> 4) * VOC_MIX_Q15[voc_hf % VOC_MIX_N]) >> 15);
     return o;
@@ -954,7 +967,7 @@ static void VOC_HQ_ATTR voc_process_hq(int32_t *b, uint32_t n)   /* (out of the 
                 bk[j] += dbk[j];
             cf += dcf;
         }
-        d = (int32_t)(((voc_bands_hq(c << 4, env, bk, cf, mode, fill) >> 19) * VOC_LV_Q8[voc_level % VOC_LEVEL_N]) >> 8);
+        d = (int32_t)(((voc_bands_hq(c << 4, env, bk, cf, mode, fill) >> 19) * VOC_LV(voc_level % VOC_LEVEL_N)) >> 8);
         if (voc_hf && vpg.addsel != VS_OFF) {           /* the speech addition, up 2:1 (the half-band, as the output's) */
             int64_t a = 0;
             int32_t hf;

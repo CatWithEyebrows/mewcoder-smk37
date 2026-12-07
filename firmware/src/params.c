@@ -187,6 +187,12 @@ static void preset_extras(int16_t *p, const preset_t *pr)
     uint32_t i;
     for (i = 0; i + 1u < 8u; i += 2u) {
         int32_t id = pr->x[i] - 1;
+#if SMK_MESH_BUILD
+        if (id == P_TRANS)                              /* (Mesh: a bass preset's -24 is SLOOP's; on track 3 it put the
+                                                         * vocoder's carrier two octaves down, 2026-12-07. TRANSPOSE is
+                                                         * SCALE 2's, the player's) */
+            continue;
+#endif
         if (id >= 0 && id < P_E0)
             p[id] = (int16_t)clamp(pr->x[i + 1u], TP[id].min, TP[id].max);
     }

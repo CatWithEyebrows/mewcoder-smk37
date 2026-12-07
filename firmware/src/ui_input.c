@@ -1781,6 +1781,10 @@ UI_SMALL static void ui_input(void)
         case B_ARP:                                     /* (Mesh: ARP tapped, its pages; not a layer) */
             open_family(FAM_ARP);
             break;
+        case B_SCL:                                     /* (Mesh: SCALE, its pages SCALE / SCALE 2, again closes; no
+                                                         * layer, no piano pads: ui_layers.c LAYER_BTN) */
+            open_family(FAM_SCL);
+            break;
 #endif
         case B_LFO:
 #ifdef SMK_HARM

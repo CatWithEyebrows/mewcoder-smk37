@@ -84,6 +84,12 @@ static void ms_pins(void)
     for (k = 0; k < NPART; k++)
         for (i = 0; i < sizeof ALL; i++)
             trk[k].p[ALL[i]] = 0;
+    if (t->p[P_MUTE])                                   /* (a track MUTE, from a project or SLOOP's GLOBE keys: the
+                                                         * lane's MUTE instead, so the carrier still plays, §11.7) */
+        mesh_lmute |= 1u, t->p[P_MUTE] = 0;
+    if (trk[0].p[P_MUTE])
+        mesh_lmute |= 2u, trk[0].p[P_MUTE] = 0;
+    song.solo = 0;                                      /* (SOLO: SLOOP's, it silences tracks the same way) */
     song.g[G_FILT] = 0;
     song.g[G_DUST] = 0, song.g[G_DUCK] = 0;          /* (SLOOP's MASTER page: gone with its page, 2026-12-04; DUCK
                                                      * is keyed by the drum track's kick, which Mesh has not) */

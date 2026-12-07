@@ -15,7 +15,8 @@ enum { MP_INFO = 1, MP_DESC, MP_GET, MP_SET, MP_WATCH, MP_CHANGED, MP_PING,
        MP_PAT_LIST, MP_PAT_LOAD, MP_PAT_STORE, MP_PAT_GET, MP_PAT_PUT,          /* MS patches (the browser's) */
        MP_PRJ_LIST, MP_PRJ_LOAD, MP_PRJ_STORE,                                  /* projects */
        MP_PAT_RENAME, MP_PAT_ERASE,
-       MP_LIVE, MP_MUTE };                                                      /* HOME / LIVE: the meters, MUTEs */
+       MP_LIVE, MP_MUTE,                                                        /* HOME / LIVE: the meters, MUTEs */
+       MP_VDIAG };                                                              /* the VOC readout (ROADMAP next build 4) */
 #define MP_OPEN 0x7Eu                                     /* PAT_GET: 0x7E the open CARRIER, 0x7F the open LINE */
 #define MP_PROTO 1u                                       /* the protocol version INFO carries */
 
@@ -143,6 +144,58 @@ static void mp_value(uint32_t id, uint32_t lane)          /* id, lane, value, th
     ed_v(mp_get(id, lane));
     mp_text(id, lane, t, sizeof t);
     ed_str(t, 16);
+}
+
+/* a level as dB x 10 under fs (-1200: none): VDIAG's */
+static int32_t mp_db10(int32_t x, int32_t fs)
+{
+    if (x <= 0)
+        return -1200;
+    return clamp((((voc_log2_q8((uint32_t)x) - voc_log2_q8((uint32_t)fs)) * 1541) >> 8) * 10 / 256, -1200, 400);
+}
+static int32_t mp_blkpk(const int32_t *b)             /* a block's |peak| (0: none yet) */
+{
+    int32_t m = 0, x;
+    uint32_t i;
+    for (i = 0; b && i < CTL; i++)
+        x = b[i] < 0 ? -b[i] : b[i], m = x > m ? x : m;
+    return m;
+}
+/* VDIAG (ROADMAP next build item 4): what the vocoder sees and makes, where it goes, and the load. Read only, nothing
+ * cleared (the console's "since the last status" counts stay its own). Each value ed_v, in this order:
+ *  0 CPU %, 1 core 1's late jobs (cpu1_timeouts: once late, one core till a restart), 2 voices shed,
+ *  3 the voice in, dB x 10 (the analysis's peak, Q15 full), 4 the detector now: bit 0 speech (THRESHOLD), bit 1 unvoiced,
+ *  5 the carrier (the AGC's mean |x|) dB x 10 of the track's full scale, 6 the carrier AGC's gain dB x 10,
+ *  7 the vocoded output's peak (before the VOC fader) dB x 10, 8 the VOC meter (after it, before the CHAIN tap),
+ *  9 pair 1-2 this block, 10 MAIN OUT this block (dB x 10, the track's full scale), 11 track 3's voices sounding,
+ *  12 voc_mode (1 VOCODER), 13 HQ now, 14 LEVEL (0 dB = 4, 3 dB a step), 15 BYPASS mode (0 OFF 1 REPL 2 SPEECH),
+ *  16 its level (0 OFF, 11 = 0 dB, 3 dB a step), 17 BRIDGING (0 OFF 1 SUM 2 IND), 18 BRIDGE level, 19 ADDITION,
+ *  20 its level, 21 THRESHOLD, 22 the channel mutes 1-10 (bit per channel), 23 11-20, 24 NORMAL, 25 EMPHASIS on,
+ *  26 voc_inl, 27 voc_inr, 28 the VOC lane's MUTE, 29 TRANSPOSE (track 3), 30 .. 49 the 20 EMPHASIS values */
+static void mp_vdiag(void)
+{
+    uint32_t i, nv = 0;
+    for (i = 0; i < NVOICE; i++)
+        nv += trk[VOC_TRK].v[i].active != 0;
+    ed_v((int32_t)(song.cpu_q8 * 100u / 256u));
+    ed_v((int32_t)(cpu1_timeouts > 8191u ? 8191u : cpu1_timeouts));
+    ed_v((int32_t)(shed_count > 8191u ? 8191u : shed_count));
+    ed_v(mp_db10(voa.peak_in, 32768));
+    ed_v((int32_t)(voc_ab[voc_aw ^ 1u].speech ? 1u : 0u) | (voc_ab[voc_aw ^ 1u].unvoiced ? 2 : 0));
+    ed_v(mp_db10(voc.agc_env, MZ_FS));
+    ed_v(mp_db10(voc.agc_g, 32767));
+    ed_v(mp_db10(voc.peak_out, MZ_FS));
+    ed_v(mp_db10(msd.vpk, MZ_FS));
+    ed_v(mp_db10(mp_blkpk(stem_stage[0]), MZ_FS));
+    ed_v(mp_db10(mp_blkpk(mout_l), MZ_FS));
+    ed_v((int32_t)nv);
+    ed_v(voc_mode), ed_v(voc_hq), ed_v(voc_level);
+    ed_v(vpg.byp), ed_v(voc_dry), ed_v(vpg.brsel), ed_v(voc_bridge), ed_v(vpg.addsel), ed_v(voc_hf), ed_v(voc_thr);
+    ed_v((int32_t)(vpg.mute & 1023u)), ed_v((int32_t)(vpg.mute >> 10 & 1023u));
+    ed_v(voc_norm), ed_v(voc_emsel), ed_v(voc_inl), ed_v(voc_inr), ed_v((mesh_lmute & 1u) != 0);
+    ed_v(trk[VOC_TRK].p[P_TRANS]);
+    for (i = 0; i < VOC_CH; i++)
+        ed_v(vpg.emph[i]);
 }
 
 UI_SMALL static void mp_handle(const uint8_t *p, uint32_t n)
@@ -338,9 +391,12 @@ UI_SMALL static void mp_handle(const uint8_t *p, uint32_t n)
             ed_b((uint32_t)clamp(pk * 127 / MZ_FS, 0, 127));
             ed_b(mz_muted(LN[i]) ? 1u : 0u);
         }
-        ed_b((uint32_t)clamp(trk[1].peak * 127 / MZ_FS, 0, 127));
+        ed_b((uint32_t)clamp(mz_tpk[1] * 127 / MZ_FS, 0, 127));   /* (the LINE: track 2's, as taken by mz_lane_pk above) */
         break;
     }
+    case MP_VDIAG:
+        mp_vdiag();
+        break;
     case MP_MUTE:                                         /* lane 0 VOC, 1 HARM, 2 MS; on */
         if (na < 2u || a[0] > 2u)
             return;

@@ -598,7 +598,11 @@ static int32_t drum_buf[4][CTL] __attribute__((section(".lowram")));   /* the dr
 #define MUTE_STEP 4096                                  /* Q15 per block: 8 blocks */
 static int32_t gain_next(track_t *t)                    /* the track's mute gain at the end of this block */
 {
+#if SMK_MESH_BUILD
+    int32_t to = trk_silent(t) || MESH_LMUTED(t) ? 32767 : 0, a = t->att;   /* (a lane's MUTE: its output only) */
+#else
     int32_t to = trk_silent(t) ? 32767 : 0, a = t->att;
+#endif
     t->att = a < to ? (to - a > MUTE_STEP ? a + MUTE_STEP : to) : (a - to > MUTE_STEP ? a - MUTE_STEP : to);
     return 32767 - t->att;
 }
@@ -1302,7 +1306,9 @@ static void mix_part_run(track_t *t, uint32_t n, mixacc_t *mx, int32_t *b)
     }
     if (!g0 && !g1
 #if SMK_MESH_BUILD
-        && !(t == &trk[VOC_TRK] && msd.glv)             /* (track 3 muted, VOC's lane: the dry MS voice still heard) */
+        && !(t == &trk[VOC_TRK] && (msd.glv || (ms_drylv() && !msd.mute)))   /* (track 3 muted, VOC's lane: the dry MS
+                                                         * voice still heard; MS LEVEL raised too, or its glide, which
+                                                         * runs below, never left 0: 2026-12-07) */
 #endif
         ) {                                             /* silent (MUTE / SOLO): the voices run, nothing is heard */
         slicer_track(t, 0, n);
@@ -2343,6 +2349,8 @@ static int mesh_unit_on(uint32_t u);                      /* (ms_voice.c: 0 VOC,
 static uint8_t mo_cur[3] = {0xFFu, 0xFFu, 0xFFu};         /* what it plays (the fade's) */
 static int32_t mo_g[3];
 static int32_t mo_hl[CTL], mo_hr[CTL] __attribute__((section(".pool")));   /* MAIN OUT's SYNTH (the sum; written before read) */
+static int32_t mo_ms[CTL] __attribute__((section(".pool")));   /* the MS voice at MS LEVEL and MUTE (pair 5-6, SYNTH) */
+static int32_t mo_msg = -1;                                       /* (the glide the last block ended on) */
 #define MO_XF 4700                                        /* the fade a block (7 blocks: ~5 ms) */
 static uint32_t mo_src(uint32_t lay, uint32_t p, int line)
 {
@@ -2362,7 +2370,7 @@ static uint32_t mo_src(uint32_t lay, uint32_t p, int line)
 }
 static void mo_fill(uint32_t s, int32_t *dl, int32_t *dr, const int32_t *ml, const int32_t *mr, int line, uint32_t n)
 {
-    const int32_t *a = MO_ZERO, *b = MO_ZERO, *ms = ms_dry_ok ? ms_dry : MO_ZERO;
+    const int32_t *a = MO_ZERO, *b = MO_ZERO, *ms = ms_dry_ok ? mo_ms : MO_ZERO;   /* (as heard: MS LEVEL, MUTE) */
     const int32_t *l0 = line ? mstem[2][0] : MO_ZERO, *l1 = line ? mstem[2][1] : MO_ZERO;
     uint32_t i;
     switch (s) {
@@ -2397,6 +2405,14 @@ static void __attribute__((noinline)) mesh_outs(const int32_t *ml, const int32_t
         n = CTL;
     for (i = 0; i < n; i++)                             /* DRY: the inputs as they came, on the track's scale */
         mo_dry[0][i] = uin_drcok ? VOC_VS(uin_drc[0][i]) : 0, mo_dry[1][i] = uin_drcok ? VOC_VS(uin_drc[1][i]) : 0;
+    if (ms_dry_ok) {                                    /* the MS voice as the mix hears it: MS LEVEL and MUTE
+                                                         * (msd.glv), not unity (2026-12-07: pair 5-6 was the
+                                                         * voice at full level with MS's fader at 0) */
+        int32_t g0 = mo_msg < 0 ? msd.glv : mo_msg, gd = (msd.glv - g0) >> CTL_LOG2;
+        for (i = 0; i < n; i++)
+            mo_ms[i] = MULQ12R(ms_dry[i], g0 + gd * (int32_t)i, 2);
+        mo_msg = msd.glv;
+    }
     for (p = 0; p < 3u; p++)
         mo_now[p] = (uint8_t)(lay ? mo_src(lay, p, line) : PS_WET);
     if (lay && (st || rings)) {
@@ -2436,7 +2452,7 @@ static void __attribute__((noinline)) mesh_outs(const int32_t *ml, const int32_t
     }
     if (sel != MO_WET && mout_l == ml) {                  /* (MAIN OUT on a signal no pair carries: as it is) */
         if (sel == MO_SYN) {
-            const int32_t *ms = ms_dry_ok ? ms_dry : MO_ZERO;
+            const int32_t *ms = ms_dry_ok ? mo_ms : MO_ZERO;
             for (i = 0; i < n; i++)
                 mo_hl[i] = ms[i] + (line ? mstem[2][0][i] : 0), mo_hr[i] = ms[i] + (line ? mstem[2][1][i] : 0);
             mout_l = mo_hl, mout_r = mo_hr;
