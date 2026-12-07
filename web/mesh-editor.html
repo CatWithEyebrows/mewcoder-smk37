@@ -813,7 +813,10 @@ function renderMs(m, p) {                                 // MS: CARRIER / LINE,
   eb.prepend(et);
   pics.append(eb);
   m.append(pics);
-  MS_PAGES.forEach((nm, pg) => { const s = ids.filter(i => desc.get(i).page === pg); if (s.length) m.append(grid(s, 0, nm)); });
+  MS_PAGES.forEach((nm, pg) => {                         // (CARRIER's PATH / ESP: the LINE's settings, not the CARRIER's: only
+    const s = ids.filter(i => desc.get(i).page === pg && (tab || pg !== 6 || desc.get(i).live));   // EXT LVL, IN > MS's level)
+    if (s.length) m.append(grid(s, 0, !tab && pg === 6 ? "EXT IN (IN > MS)" : nm));
+  });
 }
 function renderArp(m, p) {                                // ARP: SEQ MS / SEQ HARM, 4 a page as the device's
   tabsRow(m, p.lanes, lane, [UNIT.MS, UNIT.HARM], i => { lane = i; });
