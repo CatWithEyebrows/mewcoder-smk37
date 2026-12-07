@@ -231,15 +231,22 @@ const req = {                                             // the requests' frame
 class Session {
   constructor(send) { this.send = send; this.cur = null; this.onPush = null; this.chain = Promise.resolve(); this.dead = false; this.busy = 0; }
   close() { this.dead = true; if (this.cur) this.cur.fail(); }   // (the port went: what is queued fails at once, unsent)
-  ask(bytes, timeout = 900) {                             // (busy: the requests not answered yet; the polls skip a turn)
-    this.busy++;
+  ask(bytes, timeout = 900, tries = 3) {                  // (busy: the requests not answered yet; the polls skip a turn)
+    this.busy++;                                          // (no reply: sent again, up to tries in all; every request sets
+                                                          // a state, none toggles, so a repeat is harmless: the unit lost
+                                                          // 3-6 % of requests at random up to c3acd6e, 2026-12-07)
     const p = this.chain.then(() => new Promise((res, rej) => {
-      if (this.dead) { rej(new Error("closed")); return; }
-      const t = setTimeout(() => { this.cur = null; rej(new Error("no reply")); }, timeout);
+      let left = tries, t = 0;
       this.cur = { cmd: bytes[4], id: [CMD.DESC, CMD.GET, CMD.SET].includes(bytes[4]) ? bytes[5] | (bytes[6] << 7) : -1,
+        first: bytes[4] === CMD.DESC ? bytes[7] : -1,          // (a late reply to another part of the same ID: not this one)
         done: r => { clearTimeout(t); this.cur = null; res(r); },
         fail: () => { clearTimeout(t); this.cur = null; rej(new Error("closed")); } };
-      try { this.send(bytes); } catch (e) { this.cur.fail(); }
+      const go = () => {
+        if (this.dead) { this.cur.fail(); return; }
+        t = setTimeout(() => { if (--left > 0) go(); else { this.cur = null; rej(new Error("no reply")); } }, timeout);
+        try { this.send(bytes); } catch (e) { this.cur.fail(); }
+      };
+      go();
     }));
     this.chain = p.catch(() => {}).finally(() => { this.busy--; });
     return p;
@@ -248,7 +255,8 @@ class Session {
     const r = parse(m);
     if (!r) return;
     if (r.cmd === CMD.CHANGED) { if (this.onPush) this.onPush(r); return; }
-    if (this.cur && this.cur.cmd === r.cmd && (this.cur.id < 0 || this.cur.id === r.id)) this.cur.done(r);
+    if (this.cur && this.cur.cmd === r.cmd && (this.cur.id < 0 || this.cur.id === r.id) &&
+        (this.cur.first < 0 || !r.exists || r.first === this.cur.first)) this.cur.done(r);
   }
   async describe(id) {                                    // one ID's DESC, its names asked again from where a reply stopped
     const d = await this.ask(req.desc(id, 0));
@@ -944,7 +952,7 @@ function renderOutputs(m) {
   m.append(s3);
   liveTimer = setInterval(() => {                       // (AUTO moves with what runs: read the pairs back, never queued)
     if (page !== "OUTPUTS" || lost || S.busy > 0) return;
-    for (const id of [lay, ...P]) S.ask(req.get(id, 0), 400).then(r => { if (!moving(`${id}:0`)) setValue({ id, lane: 0, value: r.value, text: r.text }); }).catch(() => {});
+    for (const id of [lay, ...P]) S.ask(req.get(id, 0), 400, 1).then(r => { if (!moving(`${id}:0`)) setValue({ id, lane: 0, value: r.value, text: r.text }); }).catch(() => {});
   }, 500);
 }
 function leds(n = 16) { const d = el("div", "leds"), L = []; for (let i = 0; i < n; i++) { const x = el("i"); d.append(x); L.push(x); } return { d, L }; }
@@ -974,7 +982,7 @@ function renderHome(m) {
   const rt = [find("HOME", "MODE"), find("HOME", "ORDER")];
   const hid = groupIds("HOME").filter(i => !rt.includes(i)); if (hid.length) m.append(grid(hid, 0, "UNITS"));
   const peak = (p, pk) => { const now = performance.now(); if (pk >= p.hold || now - p.ht > 1000) { p.hold = pk; p.ht = now; } lightLeds(p.lv.L, pk, p.c, p.hold); };
-  const poll = () => S.ask(req.live(), 400).then(r => {
+  const poll = () => S.ask(req.live(), 400, 1).then(r => {
     bPlay.textContent = r.playing ? "PLAYING" : "STOPPED"; bPlay.classList.toggle("play", r.playing);
     bBpm.textContent = `BPM ${r.bpm}`; bpm = r.bpm || 120;
     r.lanes.forEach((x, i) => { peak(parts[i], x.pk); parts[i].d.classList.toggle("muted", x.mute); parts[i].b.classList.toggle("on", x.mute); parts[i].sm.textContent = x.mute ? "MUTED" : ""; });

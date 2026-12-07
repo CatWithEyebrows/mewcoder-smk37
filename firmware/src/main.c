@@ -636,7 +636,19 @@ UI_SMALL static void fm1_main(void)
         }
 #if FELUCCA_OTA
         ed_service();                                   /* web editor SysEx */
+#if SMK_MESH_BUILD
+        {   /* an editor frame (0x7D: ED_HDR0) that arrived after ed_service() looked stays for the next pass: taken by
+             * ota_service() it was a lost request (the owner's unit, 2026-12-07: 3 % of PINGs, 6 % of DESCs unanswered
+             * at random, the editor gave up on connect). An update frame always starts 0x00 (ota_unpack7: its first
+             * decoded byte is 0, the frame's first byte its low 7 bits), never 0x7D. Mesh only: the FM-1 build as it is; recovery / splash unchanged */
+            const uint8_t *fp;
+            uint32_t fn;
+            if (!ota_frame_get(&fp, &fn) || fn < 1u || fp[0] != ED_HDR0)
+                ota_service();                          /* M-UPGRADE handshake */
+        }
+#else
         ota_service();                                  /* M-UPGRADE handshake */
+#endif
         if (usb.ota_req) {                              /* M-UPGRADE upgrade command */
             usb.ota_req = 0;
             panic_req = (1u << NTRK) - 1u;               /* every track (bit per track) */
