@@ -21,6 +21,7 @@ static void mesh_hold_badge(int32_t l, int32_t r);   /* the selected lane's ARP 
 static uint32_t mesh_ly_used;                    /* layer buttons the shell used this press (ui_input.c layers_input: no tap) */
 static void mesh_knobs(void);
 static void mesh_perf_knobs(void);
+static int32_t vp_knob(uint32_t k);                 /* (ui_vpage.c: a printed knob's turn this pass) */
 static void mesh_pads(uint32_t h);
 static int mesh_pads_taken(void);
 static uint16_t mesh_pads_mask(void);

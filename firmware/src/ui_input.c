@@ -1465,6 +1465,9 @@ UI_SMALL static void remote_poll(void)
 UI_SMALL static void ui_input(void)
 {
     uint32_t pressed = fm1_input_edges(0), notes = fm1_input_note_edges(), now = fm1_ticks(), id, b, k;
+#if SMK_MESH_BUILD
+    const int32_t *mesh_kturn = 0;                      /* (the page's K5-K8, read below) */
+#endif
 #if BOARD_SMK37
 #if !SMK_MESH_BUILD                                               /* (Mesh: no DAW mode, mesh-ui-spec.md §10-6) */
     daw_switch(&pressed);                                         /* < + > together: SYNTH <-> DAW (ui_daw.c) */
@@ -1823,9 +1826,20 @@ UI_SMALL static void ui_input(void)
 #if SMK_MESH_BUILD
     if (mesh_shown())
         return;                                         /* (its knobs read above) */
-    if (!vis_shown())
-        mesh_perf_knobs();                              /* K1-K4 PERFORM on the kept pages (mesh-ui-spec.md §2); the
+    {
+        static int32_t mk_turn[4];                      /* the page's columns: K5-K8 as printed, in BOTH knob layouts
+                                                         * (SMK's puts the K1-K4 roles on K1-K4, PERFORM's; the
+                                                         * owner, 2026-12-07: TRANSPOSE could not be changed) */
+        mk_turn[0] = mk_turn[1] = mk_turn[2] = mk_turn[3] = 0;
+        if (!vis_shown()) {
+            mesh_perf_knobs();                          /* K1-K4 PERFORM on the kept pages (mesh-ui-spec.md §2); the
                                                          * tempo is GLOBAL's only, the track the lane's */
+            for (k = 0; k < 4u; k++)
+                mk_turn[k] = vp_knob(4u + k);
+            enc_hold |= (1u << NE) - 1u;                /* (no other knob code: SELECT, PRESETS, ALGORITHM) */
+        }
+        mesh_kturn = mk_turn;
+    }
     if (0)
 #endif
     if (on_notes_page() && (s = panel_enc(EN_PRESET)) != 0) {   /* (2.7.2) NOTES: PRESETS zooms, 8 .. 64 steps */
@@ -1868,7 +1882,11 @@ UI_SMALL static void ui_input(void)
     for (k = 0; k < 4u; k++) {
         const page_t *pg = cur_page();
         int16_t *hv;
+#if SMK_MESH_BUILD
+        if ((s = mesh_kturn ? mesh_kturn[k] : panel_enc(EN_K1 + k)) == 0)
+#else
         if ((s = panel_enc(EN_K1 + k)) == 0)
+#endif
             continue;
         if (ui.home || pg->scope == SC_STEP || pg->scope == SC_TRK || page_desc(pg, k, &hv) ||
             (pg->graph == GR_USER && k == 0u)) {     /* (not an empty column, nor "DRUM TRACK") */

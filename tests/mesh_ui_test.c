@@ -1802,6 +1802,32 @@ static void next_test(void)
         check(ok && mz.scr == MZ_HOME, "next 8c: SCALE opens SCALE / SCALE 2 (ROOT, TRANSPOSE on the lane's track), again "
                                        "closes; held: no layer, no piano pads");
     }
+    /* 8c': the same in the SMK knob layout (the owner's: page columns on K5-K8, K1-K4 PERFORM; 2026-12-07 the unit's
+     * SCALE knobs did nothing) */
+    {
+        uint8_t kl = knob_layout;
+        int16_t t0 = trk[VOC_TRK].p[P_TRANS], v0 = (int16_t)song.g[G_BPM];
+        int okp, oks, okb;
+        knob_layout = 1, knob_layout_apply();
+        mesh_go(MZ_HOME), idle(2);
+        pad_tap(0), idle(2);
+        tap(BT_SCALE), idle(3);
+        if (!cur_page()->title[3])
+            tap(BT_RIGHT), idle(3);                     /* (SCALE 2: TRANSPOSE on K5) */
+        okp = cur_page()->fam == FAM_SCL && cur_page()->title[3];
+        turn(4, t0 > 0 ? -2 : 2), idle(2);
+        oks = trk[VOC_TRK].p[P_TRANS] != t0;
+        turn(5, 2), idle(2);                            /* (K6: SELECT's role in this layout: STRUM here, no tempo) */
+        okb = song.g[G_BPM] == v0 && cur_page()->fam == FAM_SCL;
+        printf("mesh: next 8c': SMK layout: SCALE 2 %d TRANS %d->%d K6 kept page %d\n", okp, (int)t0,
+               (int)trk[VOC_TRK].p[P_TRANS], okb);
+        tap(BT_SCALE), idle(3);
+        if (mz.scr != MZ_HOME)
+            tap(BT_SCALE), idle(3);
+        trk[VOC_TRK].p[P_TRANS] = t0;
+        knob_layout = kl, knob_layout_apply();
+        check(okp && oks && okb, "next 8c': SMK knob layout: SCALE 2's K5 sets TRANSPOSE, K6 stays the page's");
+    }
     /* 8e: the HARM meter falls back (the peak taken and cleared, as SLOOP's screens did) */
     {
         int32_t p1, p2;
