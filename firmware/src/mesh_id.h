@@ -42,6 +42,9 @@ enum {
 };
 #define MID_LINE 0x40u                                     /* + an MS ID: the LINE patch's */
 #define MID_PAGES_N 7u                                     /* VOICE OSC FILTERS ENVELOPES MG/PLAY GATE/OUT PATH/ESP */
+/* the inputs' routes (the menu's INPUT > IN 1 / IN 2, voc_inl / voc_inr, as IDs for the editor: the owner 2026-12-07);
+ * in the gap after the LINE's IDs (0x79 ..), the high range being full */
+enum { MID_IN1 = MID_LINE + MID_MS_N, MID_IN2, MID_RT_END };
 
 /* the rest (0x80..) */
 enum {
@@ -83,7 +86,8 @@ enum {
 };
 _Static_assert(MID_END - MID_SLA0 == MSL_N, "mesh_id.h: slot A's IDs");
 #define MESH_NV 256u
-_Static_assert(MID_END <= MID_ARP && MID_ARP + MA_N <= MID_HI0 && MID_HI_END <= MESH_NV, "mesh_id.h: the ID ranges");
+_Static_assert(MID_END <= MID_ARP && MID_ARP + MA_N <= MID_HI0 && MID_HI_END <= MESH_NV && MID_RT_END <= MID_GSWEEP,
+               "mesh_id.h: the ID ranges");
 #define MSL_ID(k, p) ((k) ? MID_SLB0 + (p) : MID_SLA0 + (p))   /* slot k's setting p */
 
 static int16_t mesh_v[MESH_NV] __attribute__((section(".pool")));   /* MK_OWN values (the project keeps them; the pool:
@@ -110,6 +114,9 @@ static const char *const NM_PATH[] = {"SYNTH", "FILTER", "MIX", "FOLLOW"};
 static const char *const NM_LIN[] = {"IN L", "IN R", "IN L+R"};
 static const char *const NM_VCA[] = {"KEYS", "TRIG", "DRONE"};
 static const char *const NM_ONOFF2[] = {"OFF", "ON"};
+static const char *const NM_RT[] = {"VOICE>BOTH", "VOICE>VOC", "VOICE>HARM", "LINE", "CARRIER", "OFF"};   /* (the
+                                                           * menu's order: ui_menu.c MI_VINL, MESH_RT_ORD) */
+static const uint8_t MESH_RT_ORD[6] = {VR_VOX, VR_T3, VR_HARM, VR_T2, VR_CARR, VR_OFF};
 static const char *const NM_CHAIN[] = {"CHAIN", "PARALLEL"};
 static const char *const NM_ORDER[] = {"VOC>HARM", "HARM>VOC"};
 static const char *const NM_LOOPL[] = {"LOOP 32", "LOOP 16", "LOOP 8", "LOOP 4"};   /* (the punch loops there are) */
@@ -242,6 +249,10 @@ static const mesh_id_t MESH_SL[MSL_N] = {                  /* a slot's (both slo
     OWN("LFO RATE", F_ENUM, 0, MSL_RATE_N - 1, 12, NM_LRATE), OWN("LFO SHAPE", F_ENUM, 0, 2, 0, NM_LSHAPE),
     OWN("LFO AMT", F_BIPCT, -64, 63, 0, 0),
 };
+static const mesh_id_t MESH_RT[MID_RT_END - MID_IN1] = {    /* the routes (mesh_get / mesh_set: an index of MESH_RT_ORD) */
+    {MD("IN 1", F_ENUM, 0, 5, 0, NM_RT), MK_U8, 0, 0, 0, (void *)&voc_inl},
+    {MD("IN 2", F_ENUM, 0, 5, 0, NM_RT), MK_U8, 0, 0, 0, (void *)&voc_inr},
+};
 static const mesh_id_t MESH_XT[MID_HI_END - MID_SWFOL] = {   /* after slot B */
     OWN("SWEEP FOL", F_ENUM, 0, 2, 0, NM_SWFOL),
     OWN("HEADPHONES", F_ENUM, 0, 3, 0, NM_MAIN),   /* (the owner 2026-12-07: Headphone Out, the 3.5 mm jack) */
@@ -315,6 +326,8 @@ static const mesh_id_t *mesh_id(uint32_t id)
 {
     if (id < MID_LINE + MID_MS_N)
         return (id & 0x3Fu) < MID_MS_N ? &MESH_MS[id & 0x3Fu] : 0;
+    if (id >= MID_IN1 && id < MID_RT_END)
+        return &MESH_RT[id - MID_IN1];
     if (id >= MID_GSWEEP && id < MID_GL_END)
         return &MESH_GL[id - MID_GSWEEP];
     if (id >= MID_SLA0 && id < MID_END)
@@ -337,6 +350,12 @@ static int32_t mesh_get(uint32_t id)
         return 0;
     if (m->kind == MK_ARP)
         return *mesh_arp_ref(id - MID_ARP);
+    if (id >= MID_IN1 && id < MID_RT_END) {             /* (a route: its place in the menu's order) */
+        uint32_t r = *(const uint8_t *)m->p % VR_N, k = 0;
+        while (k + 1u < 6u && MESH_RT_ORD[k] != r)
+            k++;
+        return (int32_t)k;
+    }
     if (mesh_line(id) || m->kind == MK_OWN)
         return mesh_v[id & 0xFFu];
     switch (m->kind) {
@@ -355,6 +374,13 @@ static void mesh_set(uint32_t id, int32_t v)
     v = clamp(v, m->d.min, m->d.max);
     if (m->kind == MK_ARP) {
         mesh_arp_put(id - MID_ARP, v);
+        return;
+    }
+    if (id >= MID_IN1 && id < MID_RT_END) {             /* (as the menu's row: STEREO PAIR on, IN 2 turns IN 1 too) */
+        uint8_t *x = id == MID_IN1 || mesh_v[MID_INPAIR] ? &voc_inl : &voc_inr;
+        *x = MESH_RT_ORD[v % 6];
+        if (mesh_v[MID_INPAIR])
+            voc_inr = voc_inl;
         return;
     }
     if (mesh_line(id) || m->kind == MK_OWN) {

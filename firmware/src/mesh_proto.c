@@ -51,6 +51,8 @@ static uint32_t mp_group(uint32_t id)
 {
     if (id < MID_LINE + MID_MS_N)
         return id >= MID_LINE ? MPG_LINE : MPG_CARRIER;
+    if (id >= MID_IN1 && id < MID_RT_END)                 /* (the routes: INPUT, and the editor's HOME ROUTING) */
+        return MPG_INPUT;
     if (id >= MID_ARP && id < MID_ARP + MA_N)
         return MPG_ARP;
     if (id >= MID_SLA0 && id < MID_END)                   /* the filter slots (item 8): A, B, SWEEP FOLLOWS */

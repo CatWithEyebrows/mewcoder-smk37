@@ -816,7 +816,7 @@ static void ed_test(void)
     }
     ed_vec_s("\n },\n \"set_lms_64\": ");
     printf("mesh: editor DESC: %u IDs, the largest reply %u packets (the queue holds %u)\n", ids, maxpk, SXQ);
-    check(ids == 2u * MID_MS_N + (MID_END - MID_GSWEEP) + MA_N + (MID_HI_END - MID_HI0) && !nogroup && names_ok && cab_ok && maxpk < SXQ,
+    check(ids == 2u * MID_MS_N + (MID_RT_END - MID_IN1) + (MID_END - MID_GSWEEP) + MA_N + (MID_HI_END - MID_HI0) && !nogroup && names_ok && cab_ok && maxpk < SXQ,
           "item 7: DESC: every Mesh ID described, each in a group, every name list whole, each reply fits the queue");
     /* GET / SET through mesh_set; the ARP on either lane */
     {
@@ -1302,6 +1302,25 @@ static void thr_test(void)
     snprintf(t, sizeof t, "VOC THRESHOLD: 1 dB steps -54 .. -24 (OCT+ -42), saved both ways, an older 6 dB one kept");
     check(ok, t);
     voc_thr = k;
+}
+static void rt_test(void)                               /* the routes as IDs (the editor's HOME ROUTING) */
+{
+    uint8_t l = voc_inl, r = voc_inr;
+    int16_t pair = mesh_v[MID_INPAIR];
+    char b[16];
+    int ok;
+    mesh_v[MID_INPAIR] = 0;
+    mesh_set(MID_IN1, 3), mesh_set(MID_IN2, 1);         /* IN 1 LINE, IN 2 VOICE > VOC */
+    mesh_text(MID_IN1, b, sizeof b);
+    ok = voc_inl == VR_T2 && voc_inr == VR_T3 && mesh_get(MID_IN1) == 3 && mesh_get(MID_IN2) == 1 && str_eq(b, "LINE") &&
+         mesh_line_in() == 1u && mesh_id(MID_IN1) && mp_group(MID_IN1) == MPG_INPUT && mesh_live(MID_IN2);
+    voc_inl = VR_CARR;
+    ok &= mesh_get(MID_IN1) == 4;                         /* (the menu's change, read back) */
+    mesh_v[MID_INPAIR] = 1;
+    mesh_set(MID_IN2, 2);                                 /* (paired: IN 2 turns IN 1, both HARM) */
+    ok &= voc_inl == VR_HARM && voc_inr == VR_HARM;
+    check(ok, "routes: IN 1 / IN 2 as Mesh IDs set and read the menu's routes, STEREO PAIR kept");
+    voc_inl = l, voc_inr = r, mesh_v[MID_INPAIR] = pair;
 }
 static void slot_test(void)
 {
@@ -2083,6 +2102,7 @@ int main(int argc, char **argv)
         nav_test();                                      /* (5.3a, 12.3a: the MS / ARP pages' pads) */
         k8_test();                                       /* (K8: never the lane) */
         thr_test();                                      /* (VOC THRESHOLD: 1 dB) */
+        rt_test();                                       /* (the routes as IDs) */
         mesh_v[MID_VOCON] = mesh_v[MID_HARMON] = 0;
         mz_units_apply();
         idle(20);

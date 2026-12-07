@@ -69,6 +69,12 @@ main { padding: 14px; max-width: 1240px; }
 .seg button:hover { color: var(--text); }
 .seg button.on { background: var(--kc); color: var(--crust); }
 .ctl.dim .seg button.on { background: var(--s2); }
+.routes { display: grid; gap: 6px; }
+.rrow { display: grid; grid-template-columns: 110px minmax(0, 560px) 1fr; align-items: center; gap: 10px; background: var(--mantle); border-radius: 8px; padding: 5px 10px; }
+.rrow .rl { font-size: 11px; font-weight: 700; letter-spacing: .08em; color: var(--kc); }
+.rrow .seg { margin-top: 0; }
+.rrow .rn { font-size: 11px; color: var(--ov1); }
+@media (max-width: 760px) { .rrow { grid-template-columns: 1fr; gap: 4px; } }
 .pic { background: var(--mantle); border-radius: 10px; padding: 8px 10px; margin: 0 0 10px; border-left: 4px solid var(--uc); }
 .pic svg { display: block; width: 100%; height: auto; }
 .pics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 10px; }
@@ -214,15 +220,19 @@ const req = {                                             // the requests' frame
 };
 // one request at a time: its reply is the next frame with its command (and ID); CHANGED goes to onPush
 class Session {
-  constructor(send) { this.send = send; this.q = []; this.cur = null; this.onPush = null; this.chain = Promise.resolve(); }
-  ask(bytes, timeout = 900) {
+  constructor(send) { this.send = send; this.cur = null; this.onPush = null; this.chain = Promise.resolve(); this.dead = false; this.busy = 0; }
+  close() { this.dead = true; if (this.cur) this.cur.fail(); }   // (the port went: what is queued fails at once, unsent)
+  ask(bytes, timeout = 900) {                             // (busy: the requests not answered yet; the polls skip a turn)
+    this.busy++;
     const p = this.chain.then(() => new Promise((res, rej) => {
+      if (this.dead) { rej(new Error("closed")); return; }
       const t = setTimeout(() => { this.cur = null; rej(new Error("no reply")); }, timeout);
       this.cur = { cmd: bytes[4], id: [CMD.DESC, CMD.GET, CMD.SET].includes(bytes[4]) ? bytes[5] | (bytes[6] << 7) : -1,
-        done: r => { clearTimeout(t); this.cur = null; res(r); } };
-      this.send(bytes);
+        done: r => { clearTimeout(t); this.cur = null; res(r); },
+        fail: () => { clearTimeout(t); this.cur = null; rej(new Error("closed")); } };
+      try { this.send(bytes); } catch (e) { this.cur.fail(); }
     }));
-    this.chain = p.catch(() => {});
+    this.chain = p.catch(() => {}).finally(() => { this.busy--; });
     return p;
   }
   recv(m) {
@@ -292,32 +302,72 @@ function ports() {
   fill($("pin"), [...midi.inputs.values()], /MIDIIN2|\b2 \(|port 2/i);
   fill($("pout"), [...midi.outputs.values()], /MIDIOUT2|\b2 \(|port 2/i);
 }
+// a re-plug (USB LAYOUT, a cable): the ports go and come back, on Windows under new ids, so they are found again by
+// name; the session's queue is dropped at once (nothing waits on a port that has gone), and on the way back the
+// same build's values are read again (not the whole table)
+let portNames = null, lost = false, backTimer = 0;
+function portEvent(e) {
+  ports();
+  if (!portNames || demo) return;
+  const p = e.port, ours = p.name === portNames.i || p.name === portNames.o;
+  if (ours && p.state === "disconnected" && !lost) {
+    lost = true;
+    clearInterval(watchTimer); clearInterval(liveTimer);
+    if (S) S.close();
+    pending.clear(); inflight.clear();
+    status("the SMK-37 went away (a USB re-plug?): waiting for it to come back...", true);
+  }
+  if (lost) { clearTimeout(backTimer); backTimer = setTimeout(reconnect, 900); }   // (the ports come back one by one)
+}
+async function reconnect() {
+  if (!lost) return;
+  const i = [...midi.inputs.values()].find(x => x.name === portNames.i && x.state === "connected");
+  const o = [...midi.outputs.values()].find(x => x.name === portNames.o && x.state === "connected");
+  if (!i || !o) return;
+  $("pin").value = i.id; $("pout").value = o.id;
+  status("the SMK-37 is back: reconnecting...");
+  if (await openPorts(i, o)) { lost = false; start(b => outP.send(b), true); }
+  else backTimer = setTimeout(reconnect, 1500);
+}
+async function openPorts(i, o) {
+  if (inP) inP.onmidimessage = null;
+  inP = i; outP = o;
+  try { await inP.open(); await outP.open(); } catch (e) { return false; }
+  inP.onmidimessage = e => { if (S) S.recv([...e.data]); };
+  portNames = { i: inP.name, o: outP.name };
+  return true;
+}
 async function connect() {
   if (demo) return start(demo);
   try {
-    if (!midi) { midi = await navigator.requestMIDIAccess({ sysex: true }); midi.onstatechange = ports; ports(); if (!inP) status("choose the editor's port, then Connect"); }
+    if (!midi) { midi = await navigator.requestMIDIAccess({ sysex: true }); midi.onstatechange = portEvent; ports(); if (!inP) status("choose the editor's port, then Connect"); }
   } catch (e) { status("Web MIDI with SysEx is needed (Chrome or Edge)", true); return; }
-  if (inP) inP.onmidimessage = null;
-  inP = midi.inputs.get($("pin").value); outP = midi.outputs.get($("pout").value);
-  if (!inP || !outP) { status("choose the MIDI ports", true); return; }
-  try { await inP.open(); await outP.open(); } catch (e) { status("the port is busy (a DAW holds it?): use the second port", true); return; }
+  const i = midi.inputs.get($("pin").value), o = midi.outputs.get($("pout").value);
+  if (!i || !o) { status("choose the MIDI ports", true); return; }
+  if (!await openPorts(i, o)) { status("the port is busy (a DAW holds it?): use the second port", true); return; }
+  lost = false;
   start(b => outP.send(b));
-  inP.onmidimessage = e => S.recv([...e.data]);
 }
-async function start(sendFn) {
+async function start(sendFn, again) {
+  if (S) S.close();
+  pending.clear(); inflight.clear();
   S = new Session(sendFn);
   S.onPush = r => applyValue(r);
   status("asking the unit...");
+  const was = info && info.name;
   try { info = await S.ask(req.info(), 1500); }
-  catch (e) { info = null; status("no Mesh reply on this port: is it Mewcoder Mesh, the editor's port (2)?", true); return; }
+  catch (e) {
+    if (again) { lost = true; backTimer = setTimeout(reconnect, 1500); status("the SMK-37 is not answering yet: trying again...", true); return; }
+    info = null; status("no Mesh reply on this port: is it Mewcoder Mesh, the editor's port (2)?", true); return;
+  }
   $("build").textContent = demo ? `${info.name} (DEMO: no unit)` : info.name;
   if (!demo && !EXPECT_BUILD.startsWith("__") && EXPECT_BUILD !== info.name)
     status(`this editor is for ${EXPECT_BUILD}; the unit runs ${info.name}`, true);
-  await loadTable();
+  if (again && was === info.name && desc.size) await loadValues(); else await loadTable();
   clearInterval(watchTimer);
-  watchTimer = setInterval(() => S.ask(req.watch(1)).catch(() => {}), 1000);   // (WATCH ends after 3 s without a request)
+  watchTimer = setInterval(() => { if (S.busy < 2) S.ask(req.watch(1)).catch(() => {}); }, 1000);   // (WATCH ends after 3 s without a request)
   await S.ask(req.watch(1)).catch(() => {});
-  if (demo || EXPECT_BUILD.startsWith("__") || EXPECT_BUILD === info.name) status(`connected: ${desc.size} controls`);
+  if (demo || EXPECT_BUILD.startsWith("__") || EXPECT_BUILD === info.name) status(`${again ? "reconnected" : "connected"}: ${desc.size} controls`);
   render();
 }
 async function loadTable() {
@@ -327,7 +377,12 @@ async function loadTable() {
     const d = await S.describe(id).catch(() => null);
     if (d) desc.set(id, d);
   }
+  await loadValues();
+}
+async function loadValues() {
+  let k = 0;
   for (const [id, d] of desc) {
+    if (k++ % 32 === 0) status(`reading the unit's values... ${Math.round(k * 100 / desc.size)}%`);
     for (const ln of d.lane ? [0, 1] : [0]) {
       const r = await S.ask(req.get(id, ln)).catch(() => null);
       if (r) vals.set(`${id}:${ln}`, { value: r.value, text: r.text });
@@ -335,26 +390,43 @@ async function loadTable() {
   }
 }
 function changed() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; redraws.forEach(f => f()); }); }
-function applyValue(r) {
+function setValue(r) {
   const k = `${r.id}:${r.lane}`;
   vals.set(k, { value: r.value, text: r.text });
   changed();
-  if (r.cmd === CMD.CHANGED && performance.now() - (touched.get(k) || 0) < 300) return;   // (the editor is moving it)
   const u = ctls.get(k);
   if (u) u(r.value, r.text);
 }
-function send(id, v, ln) {                                // a move: at most one SET an ID per 30 ms, the latest value wins
+// a move: one SET an ID in flight, the latest value next when its reply comes (so the unit follows as fast as it
+// answers, never behind a queue of old values); while the editor moves it, a reply or a push sets only the text, the
+// value on screen is the hand's (an older reply would pull the point back)
+const inflight = new Set();
+function moving(k) { return pending.has(k) || performance.now() - (touched.get(k) || 0) < 300; }
+function applyValue(r) {
+  const k = `${r.id}:${r.lane}`, o = vals.get(k);
+  if (o && moving(k)) {
+    vals.set(k, { value: o.value, text: r.text });
+    const u = ctls.get(k);
+    if (u) u(o.value, r.text);
+    return;
+  }
+  setValue(r);
+}
+function send(id, v, ln) {
   const k = `${id}:${ln}`;
   touched.set(k, performance.now());
   const o = vals.get(k) || {};
   vals.set(k, { value: v, text: o.text });                // (the pictures follow at once; the unit's text on its reply)
   changed();
-  if (pending.has(k)) { pending.get(k).v = v; return; }
-  pending.set(k, { v });
-  setTimeout(() => {
-    const p = pending.get(k); pending.delete(k);
-    S.ask(req.set(id, p.v, ln)).then(applyValue).catch(() => status("no reply: reconnect?", true));
-  }, 30);
+  pending.set(k, { id, v, ln });
+  if (!inflight.has(k)) flush(k);
+}
+function flush(k) {
+  const p = pending.get(k);
+  if (!p || !S || lost) return;
+  pending.delete(k); inflight.add(k);
+  S.ask(req.set(p.id, p.v, p.ln)).then(r => { inflight.delete(k); applyValue(r); flush(k); })
+    .catch(() => { inflight.delete(k); if (!lost && !(S && S.dead)) status("no reply: reconnect?", true); });
 }
 const V = (id, ln = 0) => { const v = vals.get(`${id}:${ln}`); return v ? v.value : desc.has(id) ? desc.get(id).def : 0; };
 const T = (id, ln = 0) => { const v = vals.get(`${id}:${ln}`); return v && v.text != null ? v.text : ""; };
@@ -622,6 +694,9 @@ function drawFlow(s, w, h) {                              // HOME: the units as 
   const wire = (x0, y0, x1, y1, c = "var(--s2)") => { sv("path", { d: `M${x0} ${y0}C${(x0 + x1) / 2} ${y0} ${(x0 + x1) / 2} ${y1} ${x1} ${y1}`, fill: "none", stroke: c, "stroke-width": 2.5 }, s); sv("circle", { cx: x1, cy: y1, r: 3, fill: c }, s); };
   const cy = 58, bw = 92;
   box(10, cy - 17, 70, "IN", RGB.LINE, true);
+  const i1 = find("INPUT", "IN 1"), i2 = find("INPUT", "IN 2");   // (where each input goes, under the box)
+  if (i1 >= 0) txt(s, 10, cy + 32, `1 > ${T(i1) || "-"}`, RGB.LINE, 10, "start", 600);
+  if (i2 >= 0) txt(s, 10, cy + 46, `2 > ${T(i2) || "-"}`, RGB.LINE, 10, "start", 600);
   box(w - 90, cy - 17, 80, "MIX", RGB.PERFORM, true);
   box(w / 2 - bw / 2 - 40, 4, 84, "MS", RGB.MS, true);
   const first = ord ? ["HARM", RGB.HARM, hOn] : ["VOC", RGB.VOC, vOn], second = ord ? ["VOC", RGB.VOC, vOn] : ["HARM", RGB.HARM, hOn];
@@ -799,7 +874,9 @@ function renderHome(m) {
   });
   m.append(lanes);
   m.append(pic(900, 130, drawFlow));
-  const hid = groupIds("HOME"); if (hid.length) m.append(grid(hid, 0, "UNITS"));
+  m.append(renderRouting());
+  const rt = [find("HOME", "MODE"), find("HOME", "ORDER")];
+  const hid = groupIds("HOME").filter(i => !rt.includes(i)); if (hid.length) m.append(grid(hid, 0, "UNITS"));
   const peak = (p, pk) => { const now = performance.now(); if (pk >= p.hold || now - p.ht > 1000) { p.hold = pk; p.ht = now; } lightLeds(p.lv.L, pk, p.c, p.hold); };
   const poll = () => S.ask(req.live(), 400).then(r => {
     bPlay.textContent = r.playing ? "PLAYING" : "STOPPED"; bPlay.classList.toggle("play", r.playing);
@@ -808,7 +885,44 @@ function renderHome(m) {
     peak(parts[3], r.linePk);
   }).catch(() => {});
   poll();
-  liveTimer = setInterval(() => { if (page === "HOME") poll(); }, 120);
+  liveTimer = setInterval(() => { if (page === "HOME" && !lost && S.busy < 1) poll(); }, 120);   // (never queued behind itself)
+}
+// HOME ROUTING: where each input goes (the menu's INPUT > IN 1 / IN 2, STEREO PAIR), how the units run (MODE, ORDER),
+// and the LINE's PATH (an input on LINE goes through the LINE's filters on FILTER or MIX): a row of buttons each
+function segLine(id, label, color, note) {
+  const d = desc.get(id), row = el("div", "rrow");
+  row.style.setProperty("--kc", color);
+  row.append(el("span", "rl", label || d.label));
+  const seg = el("div", "seg"), out = el("span", "rn", "");
+  const bs = d.names.map((n, i) => {
+    const b = el("button", null, n);
+    b.onclick = () => { send(id, d.min + i, 0); segLines.forEach(f => f()); };
+    seg.append(b); return b;
+  });
+  const upd = v => { bs.forEach((b, i) => b.classList.toggle("on", d.min + i === v)); out.textContent = note ? note(v) : ""; };
+  upd(V(id)); ctls.set(`${id}:0`, () => { segLines.forEach(f => f()); changed(); });
+  segLines.push(() => upd(V(id)));                      // (the rows' notes read each other: all redrawn on a change)
+  row.append(seg, out);
+  return row;
+}
+let segLines = [];
+function renderRouting() {
+  segLines = [];
+  const s = el("div", "sec"); s.append(el("h3", null, "ROUTING"));
+  const i1 = find("INPUT", "IN 1"), i2 = find("INPUT", "IN 2"), pr = find("INPUT", "STEREO PAIR") >= 0 ? find("INPUT", "STEREO PAIR") : find("INPUT", "PAIR");
+  const mo = find("HOME", "MODE"), or = find("HOME", "ORDER"), lp = find("LINE", "PATH");
+  const box = el("div", "routes");
+  const lineNote = v => v === 3 && lp >= 0 && (V(lp) === 0 || V(lp) === 3) ? "the LINE's PATH is not FILTER / MIX: not filtered" : "";
+  if (i1 >= 0) box.append(segLine(i1, "IN 1", "var(--line)", lineNote));
+  if (i2 >= 0) box.append(segLine(i2, "IN 2", "var(--line)", v => (pr >= 0 && V(pr) ? "STEREO PAIR on: as IN 1" : lineNote(v))));
+  if (pr >= 0) box.append(segLine(pr, "STEREO PAIR", "var(--line)", v => (v ? "IN 2 follows IN 1, one stereo source" : "each input on its own")));
+  if (mo >= 0) box.append(segLine(mo, "MODE", "var(--perf)", v => (v ? "VOC and HARM side by side" : "one into the other (both on)")));
+  if (or >= 0) box.append(segLine(or, "ORDER", "var(--perf)", v => (V(mo) ? "(CHAIN only)" : v ? "the harmoniser into the vocoder" : "the vocoder into the harmoniser")));
+  if (lp >= 0) box.append(segLine(lp, "LINE PATH", "var(--line)", v => (v === 1 || v === 2 ? "an input on LINE goes through the LINE's filters" : "an input on LINE is not filtered")));
+  if (!box.children.length) { s.append(el("p", "note", "This firmware gives the editor no routes: set them on the unit (MENU > INPUT).")); return s; }
+  s.append(box);
+  s.append(el("p", "note", "VOICE>VOC: the vocoder's modulator. VOICE>HARM: the harmoniser's input. VOICE>BOTH: the unit heading the chain (both in PARALLEL). LINE: through the LINE patch's filters. CARRIER: the vocoder's carrier in place of the MS voice."));
+  return s;
 }
 function catsImg(h) { const i = el("img"); i.src = CATS; i.alt = "the dancing cats"; i.style.height = `${h}px`; i.style.display = "block"; i.style.imageRendering = "auto"; return i; }
 function renderWelcome(m) {
@@ -915,9 +1029,10 @@ function renderAbout(m) {
 /* ---------------------------------------------------------------- the scope --- */
 // mesh-ui-spec.md §9.3 SCOPE: the SMK-37's USB audio as the computer gets it (Web Audio, no firmware part): a wave held
 // on a rising zero crossing, a spectrum, an X-Y (M up, S across); a pair in the stem layouts. Stopped off the page.
-let scope = null, scopeOn = false, scopeView = 0, scopePair = 0, scopeWin = 20, scopeDev = "";
+let scope = null, scopeOn = false, scopeView = 0, scopePair = 0, scopeWin = 20, scopeDev = "", scopeRetry = 0;
 function stopScope() {
   if (!scope) return;
+  scope.stream.getTracks().forEach(t => { t.onended = null; });
   cancelAnimationFrame(scope.raf);
   scope.stream.getTracks().forEach(t => t.stop());
   scope.ctx.close().catch(() => {});
@@ -937,9 +1052,10 @@ function renderScope(m) {
   const rd = el("span", "rd", "");
   bar.append(dev, go, ...views, pair, win, rd);
   const cv = el("canvas", "scope"), note = el("div", "note");
-  note.textContent = "The SMK-37's USB audio as this computer receives it. The browser asks once to use it (to a browser it is a " +
+  const NOTE = "The SMK-37's USB audio as this computer receives it. The browser asks once to use it (to a browser it is a " +
     "microphone); nothing leaves the computer. If Ableton holds the SMK-37 through ASIO, Windows may not open it here: " +
     "close Live, or pick another input. In a stem layout pick the pair, if Windows gives all the channels.";
+  note.textContent = NOTE;
   m.append(bar, cv, note);
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { go.disabled = true; note.textContent = "This browser gives this page no audio input."; return; }
   const list = async () => {
@@ -964,12 +1080,21 @@ function renderScope(m) {
     split.connect(aL, l, 0); split.connect(aR, Math.min(l + 1, n - 1), 0);
   };
   pair.onchange = () => { scopePair = +pair.value; route(); };
-  const start = async () => {
+  const back = () => {                                    // (a re-plug ends the input: open it again while the page is on)
+    if (!scopeOn || page !== "SCOPE") return;
+    stopScope(); rd.textContent = "";
+    note.textContent = "The input went away (a USB re-plug?): waiting for it to come back...";
+    clearTimeout(scopeRetry); scopeRetry = setTimeout(() => start(8), 1500);
+  };
+  navigator.mediaDevices.ondevicechange = () => { list().catch(() => {}); if (scopeOn && !scope) back(); };
+  const start = async (retry = 0) => {
     stopScope();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: dev.value ? { exact: dev.value } : undefined,
         channelCount: { ideal: 12 }, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
       scopeDev = (stream.getAudioTracks()[0].getSettings().deviceId) || dev.value;
+      stream.getAudioTracks()[0].onended = back;
+      note.textContent = NOTE;
       await list();
       const n = stream.getAudioTracks()[0].getSettings().channelCount || 2;
       const ctx = new AudioContext({ latencyHint: "interactive" }), src = ctx.createMediaStreamSource(stream);
@@ -983,6 +1108,12 @@ function renderScope(m) {
       scopeOn = true; go.textContent = "Stop"; go.classList.add("on");
       draw();
     } catch (e) {
+      if (retry > 0 && scopeOn && page === "SCOPE" && !(e && e.name === "NotAllowedError")) {   // (not back yet)
+        await list().catch(() => {});
+        const o = [...dev.options].find(x => /smk|m-vave|mewcoder/i.test(x.textContent));
+        if (o) dev.value = o.value;                       // (its id can change across a re-plug)
+        clearTimeout(scopeRetry); scopeRetry = setTimeout(() => start(retry - 1), 1500); return;
+      }
       scopeOn = false; go.textContent = "Start"; go.classList.remove("on");
       rd.textContent = "";
       note.textContent = e && e.name === "NotAllowedError" ? "The browser was not allowed the audio input (the site's settings: microphone)." :
