@@ -111,6 +111,15 @@ canvas.scope { display: block; width: 100%; height: 360px; background: var(--bas
 table.lay { border-collapse: separate; border-spacing: 4px; width: 100%; }
 table.lay td { padding: 6px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; letter-spacing: .05em; }
 table.lay td.n { background: transparent; color: var(--sub1); width: 150px; }
+.tiles.lay5 { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.pwrap { overflow-x: auto; }
+table.pgrid { border-collapse: separate; border-spacing: 4px; margin: 4px 0 8px; }
+table.pgrid th { font-size: 11px; letter-spacing: .05em; font-weight: 700; padding: 2px 4px; }
+table.pgrid td.n { color: var(--sub1); font-weight: 700; font-size: 12px; padding-right: 8px; }
+table.pgrid button { width: 44px; height: 28px; border-radius: 6px; border: 2px solid var(--pc); background: var(--base); cursor: pointer; opacity: .55; }
+table.pgrid button.on { background: var(--pc); opacity: 1; }
+table.pgrid.auto button.on { opacity: .8; }
+table.pgrid.off button { cursor: default; }
 table.list { border-collapse: collapse; width: 100%; }
 table.list td { padding: 6px 8px; border-bottom: 1px solid var(--s0); }
 table.list td.n { color: var(--ov1); width: 56px; font-family: Consolas, monospace; }
@@ -713,6 +722,12 @@ function drawFlow(s, w, h) {                              // HOME: the units as 
   }
   wire(w / 2 - bw / 2 + 2, 38, chain ? (ord ? w - 110 - bw + 20 : 140) : w / 2 - 30, chain ? cy + 9 : 40, RGB.MS);   // (the carrier into VOC)
   wire(w / 2 - bw / 2 + 44, 21, w - 90, cy - 10, RGB.MS);                                                             // (MS LEVEL's dry voice)
+  const mh = find("HARM", "MS>HARM");                                                                                 // (MS > HARM: into the harmoniser)
+  if (mh >= 0 && V(mh) > 0) {
+    const hx = chain ? (ord ? 140 : w - 110 - bw + 20) : w / 2 - 30, hy = chain ? cy + 9 : 84;
+    wire(w / 2 - bw / 2 - 30, 38, hx, hy, RGB.HARM);
+    txt(s, w / 2 - bw / 2 - 40, 52, "MS>HARM", RGB.HARM, 9, "end", 600);
+  }
 }
 
 /* ---------------------------------------------------------------- the page frame --- */
@@ -841,15 +856,62 @@ function renderOutputs(m) {
   if (pun >= 0) { const g = el("div", "grid"); g.append(control(pun, desc.get(pun), 0, 0)); s2.append(g); }
   s2.append(el("p", "note", "With a stem layout and STEM PUNCH on, every USB pair has its own ring for the rhythmic punch-ins (loops, STUTTER, REVERSE, STOP, HALF, GATE, REWIND): PUNCH stores at 22 kHz (twice the time), PUNCH HQ at the full rate. The tonal ones play on the mix (WET and the headphones). In STEREO, or with STEM PUNCH OFF, the one pair holds every punch-in, 1.49 s."));
   m.append(s2);
-  const s3 = el("div", "sec"); s3.append(el("h3", null, "USB LAYOUTS (SET ON THE UNIT: HOME MENU > USB > USB LAYOUT, USB RE-PLUGS)"));
-  const C = { WET: "var(--perf)", DRY: "var(--k2)", FX: "var(--k4)", SYNTH: "var(--ms)", VOC: "var(--voc)", HARM: "var(--harm)", MS: "var(--ms)", MIX: "var(--perf)" };
-  const t = el("table", "lay");
-  for (const [n, ps] of [["STEREO", ["MIX"]], ["WET / DRY / FX", ["WET", "DRY", "FX"]], ["WET / DRY / SYNTH", ["WET", "DRY", "SYNTH"]], ["PER UNIT", ["VOC", "HARM", "MS"]]]) {
-    const tr = el("tr"); tr.append(el("td", "n", n));
-    ps.forEach((x, i) => { const td = el("td", null, `${i * 2 + 1}-${i * 2 + 2}  ${x}`); td.style.background = `color-mix(in srgb, ${C[x]} 30%, var(--base))`; td.style.borderLeft = `4px solid ${C[x]}`; if (ps.length === 1) td.colSpan = 3; tr.append(td); });
-    t.append(tr);
+  const C = { WET: "var(--perf)", DRY: "var(--k2)", FX: "var(--k4)", SYNTH: "var(--ms)", VOC: "var(--voc)", HARM: "var(--harm)", MS: "var(--ms)", MIX: "var(--perf)",
+    LINE: "var(--line)", "MS|LINE": "var(--ms)", "VOC|HARM": "var(--voc)", OFF: "var(--s2)" };
+  const lay = find("OUTPUTS", "LAYOUT"), P = ["PAIR 1-2", "PAIR 3-4", "PAIR 5-6"].map(n => find("OUTPUTS", n));
+  const s3 = el("div", "sec");
+  if (lay < 0 || P.some(x => x < 0)) {                  // (an older firmware: its fixed layouts, set on the unit)
+    s3.append(el("h3", null, "USB LAYOUTS (SET ON THE UNIT: HOME MENU > USB > USB LAYOUT, USB RE-PLUGS)"));
+    const t = el("table", "lay");
+    for (const [n, ps] of [["STEREO", ["MIX"]], ["WET / DRY / FX", ["WET", "DRY", "FX"]], ["WET / DRY / SYNTH", ["WET", "DRY", "SYNTH"]], ["PER UNIT", ["VOC", "HARM", "MS"]]]) {
+      const tr = el("tr"); tr.append(el("td", "n", n));
+      ps.forEach((x, i) => { const td = el("td", null, `${i * 2 + 1}-${i * 2 + 2}  ${x}`); td.style.background = `color-mix(in srgb, ${C[x]} 30%, var(--base))`; td.style.borderLeft = `4px solid ${C[x]}`; if (ps.length === 1) td.colSpan = 3; tr.append(td); });
+      t.append(tr);
+    }
+    s3.append(t); m.append(s3); return;
   }
-  s3.append(t); m.append(s3);
+  // USB LAYOUT (§11.6): STEREO, WET/DRY/FX, WET/DRY/SYN re-plug USB; AUTO and CUSTOM share one (no re-plug between them).
+  // The grid: a row a pair, a column a source; AUTO lights what each pair carries now (live), a click sets CUSTOM's pair
+  s3.append(el("h3", null, "USB LAYOUT"));
+  const LD = ["one stereo pair: the mix", "1-2 WET, 3-4 DRY, 5-6 FX", "1-2 WET, 3-4 DRY, 5-6 the MS (MS | LINE with the LINE in use)",
+    "the pairs follow what runs: VOC, HARM, MS; a unit off frees its pair", "each pair its source: the grid below"];
+  const lt = el("div", "tiles lay5"), lb = desc.get(lay).names.map((n, i) => {
+    const b = el("button", "tile"); b.style.setProperty("--tc", i >= 3 ? "var(--perf)" : "var(--k2)"); b.append(el("b", null, n), el("span", null, LD[i] || ""));
+    b.onclick = () => { send(lay, i, 0); updAll(); }; lt.append(b); return b;
+  });
+  s3.append(lt);
+  const names = desc.get(P[0]).names, g = el("table", "pgrid"), cells = [];
+  const hr = el("tr"); hr.append(el("th")); names.forEach(n => { const th = el("th", null, n); th.style.color = C[n] || "var(--sub1)"; hr.append(th); }); g.append(hr);
+  P.forEach((id, p) => {
+    const tr = el("tr"); tr.append(el("td", "n", `${p * 2 + 1}-${p * 2 + 2}`));
+    cells.push(names.map((n, i) => {
+      const td = el("td"), b = el("button", null, "");
+      b.style.setProperty("--pc", C[n] || "var(--perf)"); b.title = `${p * 2 + 1}-${p * 2 + 2}: ${n}`;
+      b.onclick = () => { if (V(lay) < 3) return; send(id, i, 0); vals.set(`${lay}:0`, { value: 4, text: "CUSTOM" }); updAll(); };
+      td.append(b); tr.append(td); return b;
+    }));
+    g.append(tr);
+  });
+  const gw = el("div", "pwrap"); gw.append(g); s3.append(gw);
+  const note = el("p", "note", "");
+  s3.append(note);
+  const updAll = () => {
+    const L = V(lay);
+    lb.forEach((b, i) => b.classList.toggle("on", i === L));
+    g.classList.toggle("auto", L !== 4); g.classList.toggle("off", L < 3);
+    P.forEach((id, p) => cells[p].forEach((b, i) => b.classList.toggle("on", L > 0 && V(id) === i)));
+    note.textContent = L === 0 ? "STEREO: one pair, the mix. Pick AUTO or CUSTOM for the grid (USB re-plugs; the editor reconnects)." :
+      L < 3 ? "A fixed layout: what each pair carries, shown. AUTO or CUSTOM to change them (USB re-plugs once)." :
+      L === 3 ? "AUTO: lit is what each pair carries now. Click a square to fix it: the layout becomes CUSTOM, from what the pairs carry now (no re-plug)." :
+      "CUSTOM: click a square to give the pair that source; it changes live, faded (no re-plug). MS|LINE and VOC|HARM are split pairs: one each side, mono.";
+  };
+  [lay, ...P].forEach(id => ctls.set(`${id}:0`, () => updAll()));
+  updAll();
+  m.append(s3);
+  liveTimer = setInterval(() => {                       // (AUTO moves with what runs: read the pairs back, never queued)
+    if (page !== "OUTPUTS" || lost || S.busy > 0) return;
+    for (const id of [lay, ...P]) S.ask(req.get(id, 0), 400).then(r => { if (!moving(`${id}:0`)) setValue({ id, lane: 0, value: r.value, text: r.text }); }).catch(() => {});
+  }, 500);
 }
 function leds(n = 16) { const d = el("div", "leds"), L = []; for (let i = 0; i < n; i++) { const x = el("i"); d.append(x); L.push(x); } return { d, L }; }
 function lightLeds(L, pk, c, hold) {                      // pk 0..127: the unit's colour, orange near the top, red at it
@@ -912,16 +974,20 @@ function renderRouting() {
   const i1 = find("INPUT", "IN 1"), i2 = find("INPUT", "IN 2"), pr = find("INPUT", "STEREO PAIR") >= 0 ? find("INPUT", "STEREO PAIR") : find("INPUT", "PAIR");
   const mo = find("HOME", "MODE"), or = find("HOME", "ORDER"), lp = find("LINE", "PATH");
   const box = el("div", "routes");
-  const lineNote = v => v === 3 && lp >= 0 && (V(lp) === 0 || V(lp) === 3) ? "the LINE's PATH is not FILTER / MIX: not filtered" : "";
-  if (i1 >= 0) box.append(segLine(i1, "IN 1", "var(--line)", lineNote));
-  if (i2 >= 0) box.append(segLine(i2, "IN 2", "var(--line)", v => (pr >= 0 && V(pr) ? "STEREO PAIR on: as IN 1" : lineNote(v))));
+  const rtn = id => desc.get(id).names, isR = (id, v, n) => rtn(id)[v - desc.get(id).min] === n;   // (by name: the order is the firmware's)
+  const lineNote = id => v => isR(id, v, "LINE") && lp >= 0 && (V(lp) === 0 || V(lp) === 3) ? "the LINE's PATH is not FILTER / MIX: not filtered" :
+    isR(id, v, "MS") ? "inside the MS voice, at the CARRIER's EXT LVL: gated, filtered, modulated with it" : "";
+  if (i1 >= 0) box.append(segLine(i1, "IN 1", "var(--line)", lineNote(i1)));
+  if (i2 >= 0) box.append(segLine(i2, "IN 2", "var(--line)", v => (pr >= 0 && V(pr) ? "STEREO PAIR on: as IN 1" : lineNote(i2)(v))));
   if (pr >= 0) box.append(segLine(pr, "STEREO PAIR", "var(--line)", v => (v ? "IN 2 follows IN 1, one stereo source" : "each input on its own")));
   if (mo >= 0) box.append(segLine(mo, "MODE", "var(--perf)", v => (v ? "VOC and HARM side by side" : "one into the other (both on)")));
   if (or >= 0) box.append(segLine(or, "ORDER", "var(--perf)", v => (V(mo) ? "(CHAIN only)" : v ? "the harmoniser into the vocoder" : "the vocoder into the harmoniser")));
   if (lp >= 0) box.append(segLine(lp, "LINE PATH", "var(--line)", v => (v === 1 || v === 2 ? "an input on LINE goes through the LINE's filters" : "an input on LINE is not filtered")));
   if (!box.children.length) { s.append(el("p", "note", "This firmware gives the editor no routes: set them on the unit (MENU > INPUT).")); return s; }
   s.append(box);
-  s.append(el("p", "note", "VOICE>VOC: the vocoder's modulator. VOICE>HARM: the harmoniser's input. VOICE>BOTH: the unit heading the chain (both in PARALLEL). LINE: through the LINE patch's filters. CARRIER: the vocoder's carrier in place of the MS voice."));
+  const mh = find("HARM", "MS>HARM");                   // (§11: the MS voice into the harmoniser, beside the routes)
+  if (mh >= 0) { const g = el("div", "grid"); g.append(control(mh, desc.get(mh), 0, 0, RGB.MS)); s.append(g); }
+  s.append(el("p", "note", "VOICE>VOC: the vocoder's modulator. VOICE>HARM: the harmoniser's input. VOICE>BOTH: the unit heading the chain (both in PARALLEL). MS: inside the MS voice (its VCA, filters and EGs on the input; wherever the voice goes). LINE: through the LINE patch's filters (its VCA: DRONE, or TRIG / KEYS from the MS's keys). CARRIER: the vocoder's carrier in place of the MS voice. MS>HARM: the MS voice into the harmoniser (MS LEVEL 0: heard only harmonised)."));
   return s;
 }
 function catsImg(h) { const i = el("img"); i.src = CATS; i.alt = "the dancing cats"; i.style.height = `${h}px`; i.style.display = "block"; i.style.imageRendering = "auto"; return i; }

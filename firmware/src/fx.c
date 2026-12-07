@@ -1387,12 +1387,15 @@ static void mix_part_run(track_t *t, uint32_t n, mixacc_t *mx, int32_t *b)
 #if SMK_MESH_BUILD
         const int32_t *md = 0, *bs = 0;                 /* track 3: MS LEVEL's dry voice (smk_vocoder.h ms_dry); a slot on
                                                          * VOC OUT POST: what the sends hear */
-        int32_t ml0 = 0, mdl = 0, mpk = 0, vpk = 0, yd = 0, yr = 0, ymax = 0;
+        int32_t ml0 = 0, mdl = 0, mpk = 0, vpk = 0, yd = 0, yr = 0, ymax = 0, mh0 = 0, mhl = 0;
         if (t == &trk[VOC_TRK]) {
             ml0 = msd.glv;
             msd.glv = mix_glide(ml0, msd.mute ? 0 : LEVEL_Q12[clamp(ms_drylv(), 0, 127)]);   /* (MS's MUTE: VOC's is the
                                                          * track's, below, on the vocoded voice only) */
             mdl = (msd.glv - ml0) >> CTL_LOG2;
+            mh0 = mh_glv;                               /* (MS > HARM: before MS LEVEL, silent while the lane is muted) */
+            mh_glv = mix_glide(mh0, msd.mute ? 0 : LEVEL_Q12[clamp(ms_harmlv(), 0, 127)]);
+            mhl = (mh_glv - mh0) >> CTL_LOG2;
             md = ms_dry;
             yd = send_thr(ms_send(0) * 258, thr_dly), yr = send_thr(ms_send(1) * 258, thr_rev);   /* (item 9: the dry
                                                          * voice's own sends, MS > STG / MS > REV) */
@@ -1445,6 +1448,8 @@ static void mix_part_run(track_t *t, uint32_t n, mixacc_t *mx, int32_t *b)
                 if (yr)
                     mx->sr[i] += mulq15(xs, yr);
             }
+            if (md && (mh0 | mh_glv))
+                mesh_htap(i, MULQ12R(md[i], mh0 + mhl * (int32_t)i, 2));   /* (MS > HARM: next block's harmoniser) */
             xo = x;                                     /* (VOC's pair: without it) */
             x += y;                                     /* (the dry MS voice: the mix, never the harmoniser) */
 #endif
@@ -2327,23 +2332,63 @@ static void texture_mix(int32_t *l, int32_t *r, uint32_t n)
  * rhythmic punch-ins on the pair's mono blend, each side its dry share plus the effect: tp_xs), every block while there
  * are rings, so they hold the past when a punch-in comes; staged for the resampler while the host records. MAIN OUT:
  * WET the mix as it was; DRY, FX, SYNTH the pair (punched when the layout has it, else as it is) */
-enum { MO_WET, MO_DRY, MO_FX, MO_SYN, MO_VOC, MO_HARM };
-static const uint8_t MO_LAY[4][3] = {{MO_WET, MO_DRY, MO_FX}, {MO_WET, MO_DRY, MO_FX}, {MO_WET, MO_DRY, MO_SYN},
-                                     {MO_VOC, MO_HARM, MO_SYN}};   /* (usb.c UL_: 0 STEREO stages none) */
+/* §11.6 (2026-12-07): the pairs' sources (smk_vocoder.h PS_*). WET/DRY/FX fixed; WET/DRY/SYN's third the MS (split
+ * MS | LINE while the LINE is in use); the fourth layout AUTO (the units keep their pairs, a unit off frees its pair for
+ * the LINE, else WET; MS stereo on 5-6 unless the LINE needs it split) or CUSTOM (mesh_pair). A pair changing source
+ * fades out and in over ~5 ms (7 blocks each way). MAIN OUT: WET the mix; DRY, FX a pair carrying them (punched), else
+ * as they are; SYNTH the MS section: the MS voice and the LINE summed */
+enum { MO_WET, MO_DRY, MO_FX, MO_SYN };                   /* (MAIN OUT's values, MID_MAIN) */
 static const int32_t MO_ZERO[CTL];
-static const int32_t *mo_sig(uint32_t s, uint32_t c, const int32_t *ml, const int32_t *mr, int line)
+static int mesh_unit_on(uint32_t u);                      /* (ms_voice.c: 0 VOC, 1 HARM on) */
+static uint8_t mo_cur[3] = {0xFFu, 0xFFu, 0xFFu};         /* what it plays (the fade's) */
+static int32_t mo_g[3];
+static int32_t mo_hl[CTL], mo_hr[CTL] __attribute__((section(".pool")));   /* MAIN OUT's SYNTH (the sum; written before read) */
+#define MO_XF 4700                                        /* the fade a block (7 blocks: ~5 ms) */
+static uint32_t mo_src(uint32_t lay, uint32_t p, int line)
 {
+    int von, hon;
+    if (lay == 1u)
+        return p == 0u ? PS_WET : p == 1u ? PS_DRY : PS_FX;
+    if (lay == 2u)
+        return p == 0u ? PS_WET : p == 1u ? PS_DRY : line ? PS_MSLN : PS_MS;
+    if (mesh_pcust)
+        return mesh_pair[p] % PS_N;
+    von = mesh_unit_on(0), hon = mesh_unit_on(1);
+    if (p == 0u)
+        return von ? PS_VOC : line ? PS_LINE : PS_WET;
+    if (p == 1u)
+        return hon ? PS_HARM : line && von ? PS_LINE : PS_WET;
+    return line && von && hon ? PS_MSLN : PS_MS;
+}
+static void mo_fill(uint32_t s, int32_t *dl, int32_t *dr, const int32_t *ml, const int32_t *mr, int line, uint32_t n)
+{
+    const int32_t *a = MO_ZERO, *b = MO_ZERO, *ms = ms_dry_ok ? ms_dry : MO_ZERO;
+    const int32_t *l0 = line ? mstem[2][0] : MO_ZERO, *l1 = line ? mstem[2][1] : MO_ZERO;
+    uint32_t i;
     switch (s) {
-    case MO_WET: return c ? mr : ml;
-    case MO_DRY: return mo_dry[c & 1u];
-    case MO_FX: return c ? wet_r : wet_l;
-    case MO_SYN: return line ? mstem[2][c & 1u] : ms_dry_ok ? ms_dry : MO_ZERO;   /* (the carrier: mono, both sides) */
-    case MO_VOC: return mstem[0][c & 1u];
-    default: return mstem[1][c & 1u];
+    case PS_WET: a = ml, b = mr; break;
+    case PS_DRY: a = mo_dry[0], b = mo_dry[1]; break;
+    case PS_FX: a = wet_l, b = wet_r; break;
+    case PS_VOC: a = mstem[0][0], b = mstem[0][1]; break;
+    case PS_HARM: a = mstem[1][0], b = mstem[1][1]; break;
+    case PS_MS: a = b = ms; break;                        /* (the voice: mono, both sides) */
+    case PS_LINE: a = l0, b = l1; break;
+    case PS_MSLN:                                         /* (split: the voice left, the LINE right, each mono) */
+        for (i = 0; i < n; i++)
+            dl[i] = ms[i], dr[i] = (l0[i] >> 1) + (l1[i] >> 1);
+        return;
+    case PS_VH:
+        for (i = 0; i < n; i++)
+            dl[i] = (mstem[0][0][i] >> 1) + (mstem[0][1][i] >> 1), dr[i] = (mstem[1][0][i] >> 1) + (mstem[1][1][i] >> 1);
+        return;
+    default: break;
     }
+    for (i = 0; i < n; i++)
+        dl[i] = a[i], dr[i] = b[i];
 }
 static void __attribute__((noinline)) mesh_outs(const int32_t *ml, const int32_t *mr, uint32_t n)
 {
+    static const uint8_t SEL_PS[4] = {PS_WET, PS_DRY, PS_FX, 0xFFu};
     uint32_t lay = stem_layout & 3u, sel = (uint32_t)mesh_main_out() & 3u, p, i, r = 0;
     int line = ms_line_proc(0) || ms_line_proc(1);
     int st = stem_feed && lay, rings = tp.n != 0;
@@ -2352,13 +2397,25 @@ static void __attribute__((noinline)) mesh_outs(const int32_t *ml, const int32_t
         n = CTL;
     for (i = 0; i < n; i++)                             /* DRY: the inputs as they came, on the track's scale */
         mo_dry[0][i] = uin_drcok ? VOC_VS(uin_drc[0][i]) : 0, mo_dry[1][i] = uin_drcok ? VOC_VS(uin_drc[1][i]) : 0;
+    for (p = 0; p < 3u; p++)
+        mo_now[p] = (uint8_t)(lay ? mo_src(lay, p, line) : PS_WET);
     if (lay && (st || rings)) {
         for (p = 0; p < 3u; p++) {
-            uint32_t s = MO_LAY[lay][p];
-            const int32_t *a = mo_sig(s, 0, ml, mr, line), *b = mo_sig(s, 1, ml, mr, line);
-            int32_t *dl = stem_stage[2u * p], *dr = stem_stage[2u * p + 1u];
-            for (i = 0; i < n; i++)
-                dl[i] = a[i], dr[i] = b[i];
+            uint32_t s = mo_now[p];
+            int32_t *dl = stem_stage[2u * p], *dr = stem_stage[2u * p + 1u], g0, g1;
+            if (mo_cur[p] == 0xFFu)
+                mo_cur[p] = (uint8_t)s, mo_g[p] = 32767;
+            g0 = mo_g[p];
+            g1 = s != mo_cur[p] ? (g0 > MO_XF ? g0 - MO_XF : 0) : (g0 < 32767 - MO_XF ? g0 + MO_XF : 32767);
+            mo_fill(mo_cur[p], dl, dr, ml, mr, line, n);
+            if (g0 != 32767 || g1 != 32767)
+                for (i = 0; i < n; i++) {
+                    int32_t g = g0 + (((g1 - g0) * (int32_t)i) >> CTL_LOG2);
+                    dl[i] = (int32_t)(((int64_t)dl[i] * g) >> 15), dr[i] = (int32_t)(((int64_t)dr[i] * g) >> 15);
+                }
+            if (!g1 && s != mo_cur[p])
+                mo_cur[p] = (uint8_t)s;                 /* (faded out: the new source fades in from the next block) */
+            mo_g[p] = g1;
             if (r < tp.n && tp_ring[r])                 /* (every pair its ring, WET too: no master pair beside
                                                          * the stems; the master plays the tonal ones only) */
                 for (i = 0; i < n; i++) {
@@ -2368,7 +2425,7 @@ static void __attribute__((noinline)) mesh_outs(const int32_t *ml, const int32_t
                         dr[i] = (int32_t)(((int64_t)dr[i] * dq) >> 15) + e;
                 }
             r++;
-            if (s == sel)
+            if (s == SEL_PS[sel] && sel != MO_WET && mout_l == ml)
                 mout_l = dl, mout_r = dr;                   /* (MAIN OUT, the headphones: the pair as staged, punched) */
         }
         if (st) {
@@ -2377,8 +2434,15 @@ static void __attribute__((noinline)) mesh_outs(const int32_t *ml, const int32_t
             stem_staged = 1;
         }
     }
-    if (sel != MO_WET && mout_l == ml)                    /* (MAIN OUT on a signal no pair carries: as it is) */
-        mout_l = mo_sig(sel, 0, ml, mr, line), mout_r = mo_sig(sel, 1, ml, mr, line);
+    if (sel != MO_WET && mout_l == ml) {                  /* (MAIN OUT on a signal no pair carries: as it is) */
+        if (sel == MO_SYN) {
+            const int32_t *ms = ms_dry_ok ? ms_dry : MO_ZERO;
+            for (i = 0; i < n; i++)
+                mo_hl[i] = ms[i] + (line ? mstem[2][0][i] : 0), mo_hr[i] = ms[i] + (line ? mstem[2][1][i] : 0);
+            mout_l = mo_hl, mout_r = mo_hr;
+        } else
+            mout_l = sel == MO_DRY ? mo_dry[0] : wet_l, mout_r = sel == MO_DRY ? mo_dry[1] : wet_r;
+    }
     ms_dry_ok = 0;
 }
 #endif

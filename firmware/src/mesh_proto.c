@@ -51,6 +51,10 @@ static uint32_t mp_group(uint32_t id)
 {
     if (id < MID_LINE + MID_MS_N)
         return id >= MID_LINE ? MPG_LINE : MPG_CARRIER;
+    if (id == MID_MSHARM)                                 /* (§11: the HARM page, and HOME ROUTING) */
+        return MPG_HARM;
+    if (id >= MID_ULAY && id < MID_RT_END)                /* (§11.6: USB LAYOUT, the pairs: OUTPUTS) */
+        return MPG_OUT;
     if (id >= MID_IN1 && id < MID_RT_END)                 /* (the routes: INPUT, and the editor's HOME ROUTING) */
         return MPG_INPUT;
     if (id >= MID_ARP && id < MID_ARP + MA_N)

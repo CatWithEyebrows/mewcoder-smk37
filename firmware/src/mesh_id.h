@@ -44,7 +44,7 @@ enum {
 #define MID_PAGES_N 7u                                     /* VOICE OSC FILTERS ENVELOPES MG/PLAY GATE/OUT PATH/ESP */
 /* the inputs' routes (the menu's INPUT > IN 1 / IN 2, voc_inl / voc_inr, as IDs for the editor: the owner 2026-12-07);
  * in the gap after the LINE's IDs (0x79 ..), the high range being full */
-enum { MID_IN1 = MID_LINE + MID_MS_N, MID_IN2, MID_RT_END };
+enum { MID_IN1 = MID_LINE + MID_MS_N, MID_IN2, MID_MSHARM, MID_ULAY, MID_PAIR1, MID_PAIR2, MID_PAIR3, MID_RT_END };
 
 /* the rest (0x80..) */
 enum {
@@ -112,11 +112,12 @@ static const char *const NM_SHS[] = {"NOISE", "MG", "INPUT"};
 static const char *const NM_SHC[] = {"MG", "TEMPO", "GATE"};
 static const char *const NM_PATH[] = {"SYNTH", "FILTER", "MIX", "FOLLOW"};
 static const char *const NM_LIN[] = {"IN L", "IN R", "IN L+R"};
-static const char *const NM_VCA[] = {"KEYS", "TRIG", "DRONE"};
+static const char *const NM_VCA[] = {"DRONE", "TRIG", "KEYS"};   /* (2026-12-07: DRONE first, the LINE as it
+                                                           * always played; TRIG kept its value) */
 static const char *const NM_ONOFF2[] = {"OFF", "ON"};
-static const char *const NM_RT[] = {"VOICE>BOTH", "VOICE>VOC", "VOICE>HARM", "LINE", "CARRIER", "OFF"};   /* (the
-                                                           * menu's order: ui_menu.c MI_VINL, MESH_RT_ORD) */
-static const uint8_t MESH_RT_ORD[6] = {VR_VOX, VR_T3, VR_HARM, VR_T2, VR_CARR, VR_OFF};
+static const char *const NM_RT[MESH_RT_N] = {"VOICE>BOTH", "VOICE>VOC", "VOICE>HARM", "MS", "LINE", "CARRIER",
+                                             "OFF"};   /* (the menu's order: smk_vocoder.h MESH_RT_ORD) */
+static const char *const NM_ULAY[] = {"STEREO", "WET/DRY/FX", "WET/DRY/SYN", "AUTO", "CUSTOM"};   /* (mesh_ulay) */
 static const char *const NM_CHAIN[] = {"CHAIN", "PARALLEL"};
 static const char *const NM_ORDER[] = {"VOC>HARM", "HARM>VOC"};
 static const char *const NM_LOOPL[] = {"LOOP 32", "LOOP 16", "LOOP 8", "LOOP 4"};   /* (the punch loops there are) */
@@ -250,8 +251,13 @@ static const mesh_id_t MESH_SL[MSL_N] = {                  /* a slot's (both slo
     OWN("LFO AMT", F_BIPCT, -64, 63, 0, 0),
 };
 static const mesh_id_t MESH_RT[MID_RT_END - MID_IN1] = {    /* the routes (mesh_get / mesh_set: an index of MESH_RT_ORD) */
-    {MD("IN 1", F_ENUM, 0, 5, 0, NM_RT), MK_U8, 0, 0, 0, (void *)&voc_inl},
-    {MD("IN 2", F_ENUM, 0, 5, 0, NM_RT), MK_U8, 0, 0, 0, (void *)&voc_inr},
+    {MD("IN 1", F_ENUM, 0, MESH_RT_N - 1, 0, NM_RT), MK_U8, 0, 0, 0, (void *)&voc_inl},
+    {MD("IN 2", F_ENUM, 0, MESH_RT_N - 1, 0, NM_RT), MK_U8, 0, 0, 0, (void *)&voc_inr},
+    OWN("MS>HARM", F_PCT, 0, 127, 0, 0),                  /* §11.1: the MS voice into the HARMONISER, beside the routes */
+    {MD("LAYOUT", F_ENUM, 0, 4, 0, NM_ULAY), MK_U8, 0, 0, 0, 0},   /* §11.6 (mesh_ulay: a replug past AUTO / CUSTOM) */
+    {MD("PAIR 1-2", F_ENUM, 0, PS_N - 1, PS_VOC, NM_PSRC), MK_U8, 0, 0, 0, (void *)&mesh_pair[0]},
+    {MD("PAIR 3-4", F_ENUM, 0, PS_N - 1, PS_HARM, NM_PSRC), MK_U8, 0, 0, 0, (void *)&mesh_pair[1]},
+    {MD("PAIR 5-6", F_ENUM, 0, PS_N - 1, PS_MS, NM_PSRC), MK_U8, 0, 0, 0, (void *)&mesh_pair[2]},
 };
 static const mesh_id_t MESH_XT[MID_HI_END - MID_SWFOL] = {   /* after slot B */
     OWN("SWEEP FOL", F_ENUM, 0, 2, 0, NM_SWFOL),
@@ -350,9 +356,13 @@ static int32_t mesh_get(uint32_t id)
         return 0;
     if (m->kind == MK_ARP)
         return *mesh_arp_ref(id - MID_ARP);
-    if (id >= MID_IN1 && id < MID_RT_END) {             /* (a route: its place in the menu's order) */
+    if (id == MID_ULAY)
+        return (int32_t)mesh_ulay();
+    if (id >= MID_PAIR1 && id <= MID_PAIR3)             /* (AUTO: what the pair carries; CUSTOM: its setting) */
+        return mesh_pair_now(id - MID_PAIR1);
+    if (id == MID_IN1 || id == MID_IN2) {               /* (a route: its place in the menu's order) */
         uint32_t r = *(const uint8_t *)m->p % VR_N, k = 0;
-        while (k + 1u < 6u && MESH_RT_ORD[k] != r)
+        while (k + 1u < MESH_RT_N && MESH_RT_ORD[k] != r)
             k++;
         return (int32_t)k;
     }
@@ -376,9 +386,17 @@ static void mesh_set(uint32_t id, int32_t v)
         mesh_arp_put(id - MID_ARP, v);
         return;
     }
-    if (id >= MID_IN1 && id < MID_RT_END) {             /* (as the menu's row: STEREO PAIR on, IN 2 turns IN 1 too) */
+    if (id == MID_ULAY) {
+        mesh_ulay_set((uint32_t)v);
+        return;
+    }
+    if (id >= MID_PAIR1 && id <= MID_PAIR3) {           /* (as the menu's rows: a pair set makes the layout CUSTOM) */
+        mesh_pair_put(id - MID_PAIR1, (uint32_t)v);
+        return;
+    }
+    if (id == MID_IN1 || id == MID_IN2) {               /* (as the menu's row: STEREO PAIR on, IN 2 turns IN 1 too) */
         uint8_t *x = id == MID_IN1 || mesh_v[MID_INPAIR] ? &voc_inl : &voc_inr;
-        *x = MESH_RT_ORD[v % 6];
+        *x = MESH_RT_ORD[v % MESH_RT_N];
         if (mesh_v[MID_INPAIR])
             voc_inr = voc_inl;
         return;
@@ -457,11 +475,14 @@ static const uint64_t MS_LIVE_C = MSB(MID_TYPE) | MSB(MID_UNISON) | MSB(MID_COPI
     MSB(MID_HPMG) | MSB(MID_HPEG) | MSB(MID_LPCUT) | MSB(MID_LPPEAK) | MSB(MID_LPMG) | MSB(MID_LPEG) | MSB(MID_E1DLY) |
     MSB(MID_E1ATK) | MSB(MID_E1REL) | MSB(MID_E2ATK) | MSB(MID_E2DEC) | MSB(MID_E2SUS) | MSB(MID_E2REL) |
     MSB(MID_MGWAVE) | MSB(MID_MGFREQ) | MSB(MID_VELVCA) | MSB(MID_VELLPF) | MSB(MID_LEVEL) | MSB(MID_PAN) |
-    MSB(MID_FXSEND) | MSB(MID_REVSEND) | MSB(MID_SWEEP);
+    MSB(MID_FXSEND) | MSB(MID_REVSEND) | MSB(MID_SWEEP) | MSB(MID_EXTLVL);   /* (EXT LVL: IN > MS, §11) */
 static const uint64_t MS_LIVE_L = MSB(MID_TYPE) | MSB(MID_HPCUT) | MSB(MID_HPPEAK) | MSB(MID_HPMG) | MSB(MID_LPCUT) |
     MSB(MID_LPPEAK) | MSB(MID_LPMG) | MSB(MID_MGWAVE) | MSB(MID_MGFREQ) | MSB(MID_LEVEL) | MSB(MID_PATH) |
-    MSB(MID_EXTLVL) | MSB(MID_SWEEP) | MSB(MID_INPUT) | MSB(MID_FXSEND) | MSB(MID_REVSEND);   /* (the sends: T1 / T2's,
+    MSB(MID_EXTLVL) | MSB(MID_SWEEP) | MSB(MID_INPUT) | MSB(MID_FXSEND) | MSB(MID_REVSEND) |   /* (the sends: T1 / T2's,
                                                            * ms_pins) */
+    MSB(MID_VCAMODE) | MSB(MID_E2ATK) | MSB(MID_E2DEC) | MSB(MID_E2SUS) | MSB(MID_E2REL) | MSB(MID_HPEG) | MSB(MID_LPEG) |
+    MSB(MID_V1LVL) | MSB(MID_V2LVL) | MSB(MID_NOISE) | MSB(MID_V1SCALE) | MSB(MID_V1WAVE) | MSB(MID_V1PW) |
+    MSB(MID_V2SCALE) | MSB(MID_V2WAVE) | MSB(MID_V2PITCH);   /* (§11: the LINE as a voice, VCA / EG 2, MIX's VCOs) */
 static int mesh_live(uint32_t id)
 {
     const mesh_id_t *m = mesh_id(id);
@@ -472,7 +493,7 @@ static int mesh_live(uint32_t id)
     return m->kind != MK_OWN || id == MID_VOCON || id == MID_HARMON || id == MID_LOOPLEN || id == MID_BRGRID ||
            (id >= MID_SMODE && id <= MID_RRET) || id == MID_GSWEEP || id == MID_LMS || id == MID_LLINE ||
            id == MID_MLEN || id == MID_UNDO || id == MID_CHAIN || id == MID_ORDER || id == MID_INPAIR ||
-           id == MID_SLOTA || id == MID_SLOTB || id >= MID_SLA0;   /* (ms_voice.c reads these, the slots mesh_slots.h;
+           id == MID_SLOTA || id == MID_SLOTB || id >= MID_SLA0 || id == MID_MSHARM;   /* (ms_voice.c reads these, the slots mesh_slots.h;
                                                            * UNDO: mesh_ui.c. Not built: DRY) */
 }
 static void mesh_defaults(void)                            /* the own values to their defaults (a new project) */

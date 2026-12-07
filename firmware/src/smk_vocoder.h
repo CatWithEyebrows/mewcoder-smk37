@@ -94,8 +94,11 @@ enum { VSU_FULL, VSU_DRUMS, VSU_SYNTH, VSU_ALONE, VSU_N };   /* FULL, VOC + DRUM
  * (VR_HARM: the harmoniser's input), VOICE > BOTH (VR_VOX: whichever unit heads the chain, both in PARALLEL; mesh_vox),
  * CARRIER (the external carrier), OFF. VR_T1 is never offered (track 1 is the harmoniser's). The values the stored
  * routes had keep their meaning */
-enum { VR_T3, VR_CARR, VR_T1, VR_T2, VR_OFF, VR_HARM, VR_VOX, VR_N };
-enum { UD_T3, UD_CARR, UD_T1, UD_T2, UD_HARM, UD_VOX, UD_N };
+enum { VR_T3, VR_CARR, VR_T1, VR_T2, VR_OFF, VR_HARM, VR_VOX, VR_MSX, VR_N };   /* (VR_MSX, 2026-12-07: IN > MS, the
+                                                           * input inside the MS voice, ms_voice.c ms_render) */
+enum { UD_T3, UD_CARR, UD_T1, UD_T2, UD_HARM, UD_VOX, UD_MSX, UD_N };
+#define MESH_RT_N 7u                     /* the routes as the menu steps them and the editor lists them (mesh_id.h NM_RT) */
+static const uint8_t MESH_RT_ORD[MESH_RT_N] = {VR_VOX, VR_T3, VR_HARM, VR_MSX, VR_T2, VR_CARR, VR_OFF};
 #elif SMK_HARM_BUILD
 enum { VR_T3, VR_CARR, VR_T1, VR_T2, VR_OFF, VR_HARM, VR_N };   /* IN L / IN R: TRACK 3, CARRIER, T1, T2, OFF,
                                                                * HARMONY (2026-11-12, last: the stored values kept) */
@@ -109,7 +112,8 @@ enum { UD_T3, UD_CARR, UD_T1, UD_T2, UD_N };
 #endif
 /* a route's buffer (usb.c uin_block; UD_N: none) */
 #if SMK_MESH_BUILD
-#define VOC_UDST(r) ((r) == VR_HARM ? (uint32_t)UD_HARM : (r) == VR_VOX ? (uint32_t)UD_VOX : (r) == VR_OFF ? (uint32_t)UD_N : \
+#define VOC_UDST(r) ((r) == VR_HARM ? (uint32_t)UD_HARM : (r) == VR_VOX ? (uint32_t)UD_VOX : (r) == VR_MSX ? (uint32_t)UD_MSX : \
+                     (r) == VR_OFF ? (uint32_t)UD_N : \
                      (uint32_t)(r))
 #else
 #define VOC_UDST(r) ((r) == VR_HARM ? (uint32_t)UD_HARM : (r) == VR_OFF ? (uint32_t)UD_N : (uint32_t)(r))
@@ -139,6 +143,23 @@ enum { MCH_OFF, MCH_VH, MCH_HV };
 static int16_t mesh_cb[2][VOC_MAXN] __attribute__((section(".pool")));   /* (.bss is full: the pool, zeroed at boot) */
 static uint8_t mesh_cw, mesh_ch;         /* the buffer the taps write this block; this block's chain (MCH_*) */
 static void mesh_chain(uint32_t n);      /* (ms_voice.c) */
+/* MS > HARM (mesh-ui-spec.md §11, 2026-12-07): track 3's mix copies its MS voice (ms_dry, at the send) here; mesh_chain
+ * adds the last block's to the harmoniser's input (one block late, as CHAIN's taps) */
+static int16_t mesh_mh[2][VOC_MAXN] __attribute__((section(".pool")));   /* (zeroed in ms_init) */
+static int32_t mh_glv;                   /* (MS > HARM's level, glided: fx.c track 3's mix) */
+static int32_t ms_harmlv(void);          /* (ms_voice.c: MS > HARM, 0..127) */
+static inline void mesh_htap(uint32_t i, int32_t x)   /* a sample of the MS voice at MS > HARM's level (as mesh_ctap) */
+{
+    int32_t v = clamp(x >> 4, -95998, 95998);
+    mesh_mh[mesh_cw & 1u][i & (VOC_MAXN - 1u)] = (int16_t)clamp((v * 22370) >> 11, -32768, 32767);
+}
+/* the stems' pairs (§11.6): USB LAYOUT's fourth (usb.c UL_DRY, PER UNIT's descriptor) is AUTO or CUSTOM (mesh_pcust);
+ * CUSTOM's pairs their sources; kept in Mesh's settings (mesh_store.c mset.rsv). fx.c mesh_outs builds them */
+enum { PS_WET, PS_DRY, PS_FX, PS_VOC, PS_HARM, PS_MS, PS_LINE, PS_MSLN, PS_VH, PS_OFF, PS_N };   /* (a split pair, MS|LINE
+                                                           * VOC|HARM: each side one, mono; IN 1 | IN 2 is DRY) */
+static const char *const NM_PSRC[PS_N] = {"WET", "DRY", "FX", "VOC", "HARM", "MS", "LINE", "MS|LINE", "VOC|HARM", "OFF"};
+static uint8_t mesh_pcust, mesh_pair[3] = {PS_VOC, PS_HARM, PS_MSLN};
+static uint8_t mo_now[3] = {PS_VOC, PS_HARM, PS_MS};      /* what each pair carries now (fx.c mesh_outs: the menu, the editor) */
 static inline void mesh_ctap(uint32_t i, int32_t x)   /* a sample of the head unit's output: the track's scale to int16
                                                        * (VOC_VS's inverse, as fx.c hm_in1) */
 {
@@ -206,7 +227,8 @@ static uint16_t uin_pk[2];
 static uint32_t mesh_dest(uint32_t r)
 {
     r = VOC_ROUTE(r);
-    return r == VR_VOX ? 3u : r == VR_T3 ? 1u : r == VR_HARM ? 2u : r == VR_T2 ? 4u : 0u;
+    return r == VR_VOX ? 3u : r == VR_T3 ? 1u : r == VR_HARM ? 2u : r == VR_T2 ? 4u : r == VR_MSX ? 8u : 0u;   /* (bit 3:
+                                                           * the MS voice, IN > MS) */
 }
 static uint32_t mesh_unit_in(uint32_t u)
 {

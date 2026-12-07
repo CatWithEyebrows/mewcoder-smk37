@@ -67,7 +67,7 @@ static const uint8_t MZ_FXK[MZ_FXP_N][4] = {
     {MID_SLOW, MID_SHIGH, MID_SLIM, MID_SRATE},
     {MID_RSIZE, MID_RDAMP, MID_RRET, MID_HREV},
     {MID_SVOC, MID_LINE + MID_FXSEND, MID_SMS, MID_LINE + MID_REVSEND},
-    {MID_FXSEND, MID_REVSEND, MID_FXRET, MID_HREV},
+    {MID_FXSEND, MID_REVSEND, MID_FXRET, MID_MSHARM},   /* (K8 MS > HARM, §11: HARM > REV is REVERB's K8 too) */
     {MSL_ID(0, MSL_ASSIGN), MSL_ID(1, MSL_ASSIGN), MID_SWFOL, MID_GSWEEP},
     MZ_SLK(0), MZ_SLK(1),
     {MID_MAIN, MID_SPUNCH, 0xFFu, 0xFFu}};
@@ -76,10 +76,10 @@ static const uint8_t MZ_FXK[MZ_FXP_N][4] = {
 #define MZ_SLS {"P/P", "SWEEP", "FOLW", "FTIME"}, {"HPC", "HPPK", "LPC", "LPPK"}, {"RATE", "SHAPE", "AMT", "ASGN"}
 static const char *const MZ_FXL[2][MZ_FXP_N][4] = {   /* the labels: the knobs' (7), the strip's (5) */
     {{"MODE", "TIME", "FEEDBK", "RETURN"}, {"LOW EQ", "HIGH EQ", "FB LIMIT", "RATE"}, {"SIZE", "DAMP", "RETURN", "HRM>REV"},
-     {"VOC>STG", "LIN>STG", "VOC>REV", "LIN>REV"}, {"MS>STG", "MS>REV", "STG RET", "HRM>REV"},
+     {"VOC>STG", "LIN>STG", "VOC>REV", "LIN>REV"}, {"MS>STG", "MS>REV", "STG RET", "MS>HARM"},
      {"A PLACE", "B PLACE", "SWP FOL", "SWEEP"}, MZ_SLL, MZ_SLL, {"PHONES", "PUNCH", "", ""}},
     {{"MODE", "TIME", "FDBK", "RET"}, {"LOW", "HIGH", "LIMIT", "RATE"}, {"SIZE", "DAMP", "RET", "H>REV"},
-     {"V>STG", "L>STG", "V>REV", "L>REV"}, {"M>STG", "M>REV", "RET", "H>REV"}, {"A ON", "B ON", "SW FL", "SWEEP"},
+     {"V>STG", "L>STG", "V>REV", "L>REV"}, {"M>STG", "M>REV", "RET", "M>HRM"}, {"A ON", "B ON", "SW FL", "SWEEP"},
      MZ_SLS, MZ_SLS, {"PHNS", "PNCH", "", ""}}};
 /* the MS engine for the pads' LEDs (mesh-ui-spec.md 5.3a, 12.3a): 0 the CARRIER, 1 the LINE. ms_voice.c
  * gathers a block into ms_led_acc (the voices, ms_line), ms_block publishes it to ms_led and starts the next */

@@ -23,6 +23,7 @@ static uint32_t vage;                                   /* voice ages: one clock
 #if SMK_MESH_BUILD   /* Mewcoder Mesh: track 3 plays the MS voice, the LINE filters an input (ms_voice.c, after mesh_ui.c) */
 static void ms_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vmod_t *m);
 static void ms_line(uint32_t k, int32_t *out, uint32_t n);
+static void ms_keys(const voice_t *v, int32_t pitch16, int32_t fine);
 static void ms_block(void);
 #endif
 /* the external carrier (IN L / IN R = CARRIER, vocoder-ui-spec.md §7j): the channel in place of the saws, gated by
@@ -1109,7 +1110,7 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
     if (vms && vext) {                                  /* (item 9: the additional MS path, hq §11.5 "Later": with an
                                                          * external carrier the MS voice plays into its own buffer, MS
                                                          * LEVEL's, while that is up; silent and not rendered while not) */
-        msx = ms_drylv() || msd.glv;
+        msx = ms_drylv() || msd.glv || ms_harmlv() || mh_glv;   /* (and while MS > HARM sends it) */
         for (i = 0; i < n && i < VOC_MAXN; i++)
             ms_dry[i] = 0;
     }
@@ -1238,6 +1239,10 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
             m.inc = pitch_inc(m.pitch16);
             q = (q & 255) * 3792 >> 16;                 /* the fraction, as fine (1/16 st = 14.8) */
             m.fine = v->fine + tune_fine + q;
+#if SMK_MESH_BUILD
+            if (vms)
+                ms_keys(v, m.pitch16, m.fine);         /* (the LINE's keys: KEYS / TRIG, MIX's pitch) */
+#endif
             if (m.fine)                                 /* unison detune, fine tune and the fraction */
                 m.inc += (uint32_t)((int32_t)(m.inc >> 12) * m.fine);
         }

@@ -40,3 +40,23 @@ static int mesh_pat_used(uint32_t k);
 static void mesh_pat_load(uint32_t k, uint32_t base);
 static void mesh_pat_save(uint32_t slot, uint32_t base);
 static char mz_pname[2][10];
+/* USB LAYOUT as Mesh offers it (§11.6): 0 STEREO, 1 WET/DRY/FX, 2 WET/DRY/SYN, 3 AUTO, 4 CUSTOM (AUTO and CUSTOM: usb.c
+ * UL_DRY, one descriptor, so between them no re-plug; main.c re-plugs for the others) */
+static uint32_t mesh_ulay(void) { return usb_layout % UL_N == UL_DRY ? 3u + (mesh_pcust & 1u) : usb_layout % UL_N; }
+static void mesh_ulay_set(uint32_t v)
+{
+    v = v > 4u ? 4u : v;
+    if (v >= 3u)
+        usb_layout = UL_DRY, mesh_pcust = (uint8_t)(v - 3u);
+    else
+        usb_layout = (uint8_t)v;
+}
+/* a pair's source (PAIRS 1-2 / 3-4 / 5-6): CUSTOM's setting, else what it carries; set, it makes the layout CUSTOM from
+ * what the pairs carry now */
+static int32_t mesh_pair_now(uint32_t p) { p %= 3u; return (usb_layout % UL_N == UL_DRY && mesh_pcust ? mesh_pair[p] : mo_now[p]) % PS_N; }
+static void mesh_pair_put(uint32_t p, uint32_t v)
+{
+    if (!(usb_layout % UL_N == UL_DRY && mesh_pcust))
+        mesh_pair[0] = mo_now[0], mesh_pair[1] = mo_now[1], mesh_pair[2] = mo_now[2], mesh_ulay_set(4u);
+    mesh_pair[p % 3u] = (uint8_t)(v < PS_N ? v : PS_N - 1u);
+}

@@ -1086,13 +1086,15 @@ static void outs_test(void)
     printf("mesh: item 11: pool %u samples (HARMONY %u): rings PUNCH 3 x %.2f s (WET/DRY/..), 3 x %.2f s (PER UNIT), HQ 3 x %.2f s\n",
            (unsigned)TP_POOL, (unsigned)TP_HM, r0, r1, r2);
     check(k, "item 11: STEREO / STEM PUNCH OFF: master 1.49 s; stem layouts: 3 rings (WET too), master 0.37 s / 93 ms (PER UNIT)");
-    /* PER UNIT: VOC the vocoded voice, HARM silent with HARM off, MS the carrier (MS LEVEL 0: not in the mix, on its pair) */
-    stem_feed = 1;
-    stem_layout = 3, idle(6);
+    /* AUTO (was PER UNIT): VOC the vocoded voice, HARM off: its pair WET (no LINE), MS the carrier (MS LEVEL 0: not in
+     * the mix, on its pair) */
+    stem_feed = 1, mesh_pcust = 0;
+    stem_layout = 3, idle(12);
     pr_rms(10, e);
-    snprintf(t, sizeof t, "item 11: PER UNIT: VOC %.0f / %.0f, HARM %.0f / %.0f, MS (the carrier, MS LEVEL 0) %.0f / %.0f",
+    snprintf(t, sizeof t, "item 11: AUTO: VOC %.0f / %.0f, HARM off: WET %.0f / %.0f, MS (the carrier, MS LEVEL 0) %.0f / %.0f",
              e[0], e[1], e[2], e[3], e[4], e[5]);
-    check(e[0] > 300.0 && e[1] > 300.0 && e[2] == 0.0 && e[3] == 0.0 && e[4] > 300.0 && fabs(e[4] - e[5]) < 1.0, t);
+    check(e[0] > 300.0 && e[1] > 300.0 && e[2] > 300.0 && e[3] > 300.0 && e[4] > 300.0 && fabs(e[4] - e[5]) < 1.0 &&
+          mo_now[0] == PS_VOC && mo_now[1] == PS_WET && mo_now[2] == PS_MS, t);
     sl_units(1, 1);
     hm_src = HM_SP, hm_note_on(55, HM_SP), hm_note_on(59, HM_SP), hm_note_on(62, HM_SP), hm_src = 0;
     idle(6);
@@ -1310,17 +1312,144 @@ static void rt_test(void)                               /* the routes as IDs (th
     char b[16];
     int ok;
     mesh_v[MID_INPAIR] = 0;
-    mesh_set(MID_IN1, 3), mesh_set(MID_IN2, 1);         /* IN 1 LINE, IN 2 VOICE > VOC */
+    mesh_set(MID_IN1, 4), mesh_set(MID_IN2, 1);         /* IN 1 LINE, IN 2 VOICE > VOC */
     mesh_text(MID_IN1, b, sizeof b);
-    ok = voc_inl == VR_T2 && voc_inr == VR_T3 && mesh_get(MID_IN1) == 3 && mesh_get(MID_IN2) == 1 && str_eq(b, "LINE") &&
+    ok = voc_inl == VR_T2 && voc_inr == VR_T3 && mesh_get(MID_IN1) == 4 && mesh_get(MID_IN2) == 1 && str_eq(b, "LINE") &&
          mesh_line_in() == 1u && mesh_id(MID_IN1) && mp_group(MID_IN1) == MPG_INPUT && mesh_live(MID_IN2);
     voc_inl = VR_CARR;
-    ok &= mesh_get(MID_IN1) == 4;                         /* (the menu's change, read back) */
+    ok &= mesh_get(MID_IN1) == 5;                         /* (the menu's change, read back) */
+    mesh_set(MID_IN1, 3);                                 /* (MS: the input inside the voice, §11) */
+    mesh_text(MID_IN1, b, sizeof b);
+    ok &= voc_inl == VR_MSX && str_eq(b, "MS") && mesh_get(MID_IN1) == 3;
     mesh_v[MID_INPAIR] = 1;
     mesh_set(MID_IN2, 2);                                 /* (paired: IN 2 turns IN 1, both HARM) */
     ok &= voc_inl == VR_HARM && voc_inr == VR_HARM;
     check(ok, "routes: IN 1 / IN 2 as Mesh IDs set and read the menu's routes, STEREO PAIR kept");
     voc_inl = l, voc_inr = r, mesh_v[MID_INPAIR] = pair;
+}
+/* §11 (2026-12-07): MS > HARM, IN > MS, AUTO / CUSTOM's pairs, the LINE as a voice */
+static double m11_hin(uint32_t frames)                  /* the harmoniser's input, rms over frames (each frame's last block) */
+{
+    double e = 0;
+    uint32_t f, i;
+    for (f = 0; f < frames; f++) {
+        frame();
+        for (i = 0; i < CTL; i++)
+            e += (double)uin_dst[UD_HARM][i] * uin_dst[UD_HARM][i];
+    }
+    return sqrt(e / (frames * CTL));
+}
+static double m11_out(uint32_t settle, uint32_t frames)  /* the master's rms */
+{
+    idle(settle);
+    host_e_clear();
+    idle(frames);
+    return host_rms();
+}
+static void m11_test(void)
+{
+    char t[260];
+    double h0, h1, h2, e[6], r0, r1, r2, r3;
+    uint8_t l = voc_inl, r = voc_inr, sf = stem_feed, sl = stem_layout;
+    int ok;
+    /* MS > HARM: no input routed to the harmoniser; 0 = its input silent (as before), up = the MS voice in it, VOC on and
+     * off; MS LEVEL 0 throughout (the MS heard only through the harmoniser) */
+    host_feed = 1, mesh_v[MID_LMS] = 0, mesh_set(MID_MSHARM, 0);
+    voc_inl = voc_inr = VR_OFF;
+    sl_units(1, 1);
+    mesh_v[MID_CHAIN] = 1, mz_units_apply(), idle(4);  /* (PARALLEL: CHAIN would hand the vocoder's output on) */
+    h0 = m11_hin(6);
+    mesh_set(MID_MSHARM, 100);
+    h1 = m11_hin(6);
+    sl_units(0, 1);
+    mesh_v[MID_CHAIN] = 1, mz_units_apply(), idle(4);
+    h2 = m11_hin(6);
+    voc_inl = voc_inr = VR_CARR;                        /* (an external carrier: item 9's own render, MS LEVEL 0) */
+    sl_units(1, 1);
+    mesh_v[MID_CHAIN] = 1, mz_units_apply(), idle(4);
+    r0 = m11_hin(6);
+    mesh_set(MID_MSHARM, 0);
+    snprintf(t, sizeof t, "§11 MS > HARM: the harmoniser's input (PARALLEL) %.0f at 0 (silent), %.0f up (VOC on), %.0f (VOC off), "
+             "%.0f (an external carrier)", h0, h1, h2, r0);
+    check(h0 == 0.0 && h1 > 300.0 && h2 > 300.0 && r0 > 300.0 && mp_group(MID_MSHARM) == MPG_HARM, t);
+    trk_note_off(&trk[VOC_TRK], 57u);
+    /* IN > MS: the CARRIER's VCOs and NOISE down, the input on MS at EXT LVL: the MS pair (AUTO 5-6) has it while a key
+     * holds the VCA open, nothing once let go; on OFF nothing with the key held */
+    stem_feed = 1, mesh_pcust = 0, stem_layout = 3;
+    mesh_set(MID_V1LVL, 0), mesh_set(MID_V2LVL, 0), mesh_set(MID_NOISE, 0), mesh_set(MID_EXTLVL, 100);
+    mesh_set(MID_LPCUT, 127), mesh_set(MID_HPCUT, 0), mesh_set(MID_E2REL, 0);
+    voc_inl = voc_inr = VR_MSX;
+    sl_units(0, 0);
+    idle(6);
+    pr_rms(6, e), r0 = e[4];
+    trk_note_off(&trk[VOC_TRK], 57u);
+    idle(60);
+    pr_rms(6, e), r1 = e[4];
+    voc_inl = voc_inr = VR_OFF;
+    trk_note_on(&trk[VOC_TRK], 57u, 100u);
+    idle(6);
+    pr_rms(6, e), r2 = e[4];
+    trk_note_off(&trk[VOC_TRK], 57u);
+    snprintf(t, sizeof t, "§11 IN > MS: the MS pair %.0f with a key, %.0f let go, %.0f with the input OFF", r0, r1, r2);
+    check(r0 > 300.0 && r1 < r0 * 0.01 && r2 < r0 * 0.01, t);
+    mesh_set(MID_V1LVL, 100), mesh_set(MID_EXTLVL, 0);
+    /* AUTO with the LINE in use (an input on LINE, PATH FILTER, VCA DRONE): VOC + HARM split MS | LINE; VOC only: the
+     * LINE on HARM's pair, the MS stereo */
+    voc_inl = voc_inr = VR_T2;
+    mesh_set(MID_LINE + MID_PATH, 1), mesh_set(MID_LINE + MID_VCAMODE, 0), mesh_set(MID_LINE + MID_LPCUT, 127);
+    mesh_set(MID_LINE + MID_HPCUT, 0), mesh_set(MID_LINE + MID_EXTLVL, 100);
+    sl_units(1, 1);
+    idle(4);
+    ok = mo_now[0] == PS_VOC && mo_now[1] == PS_HARM && mo_now[2] == PS_MSLN;
+    pr_rms(6, e);
+    ok &= e[5] > 300.0;                                 /* (the LINE, the right side of 5-6) */
+    sl_units(1, 0);
+    idle(4);
+    ok &= mo_now[0] == PS_VOC && mo_now[1] == PS_LINE && mo_now[2] == PS_MS;
+    pr_rms(6, e);
+    snprintf(t, sizeof t, "§11.6 AUTO with the LINE: VOC+HARM -> VOC / HARM / MS|LINE; VOC only -> VOC / LINE %.0f / MS", e[2]);
+    check(ok && e[2] > 300.0, t);
+    trk_note_off(&trk[VOC_TRK], 57u);
+    /* CUSTOM: each pair its source, set from the IDs (the editor's grid); a pair set outside CUSTOM makes it CUSTOM */
+    mesh_ulay_set(3u);
+    usb_layout = UL_DRY;
+    mesh_set(MID_PAIR1, PS_DRY);
+    ok = mesh_pcust == 1u && mesh_get(MID_ULAY) == 4 && mesh_get(MID_PAIR1) == PS_DRY && mesh_get(MID_PAIR2) == mo_now[1];
+    mesh_set(MID_PAIR2, PS_OFF), mesh_set(MID_PAIR3, PS_VH);
+    idle(4);
+    pr_rms(6, e);
+    ok &= mo_now[0] == PS_DRY && mo_now[1] == PS_OFF && mo_now[2] == PS_VH && e[0] > 300.0 && e[2] == 0.0 && e[3] == 0.0;
+    snprintf(t, sizeof t, "§11.6 CUSTOM: DRY %.0f / %.0f, OFF %.0f / %.0f, VOC|HARM; a pair set makes the layout CUSTOM",
+             e[0], e[1], e[2], e[3]);
+    check(ok, t);
+    mesh_ulay_set(3u);
+    /* the LINE as a voice: VCA KEYS silent without a key, open with one; DRONE open; MIX: its VCOs at the key's pitch
+     * with no input (VCA KEYS); FILTER: none of them */
+    mesh_v[MID_LMS] = 0;
+    sl_units(0, 0);
+    trk_note_off(&trk[VOC_TRK], 57u);
+    mesh_set(MID_LINE + MID_VCAMODE, 2), mesh_set(MID_LINE + MID_E2ATK, 0), mesh_set(MID_LINE + MID_E2SUS, 127);
+    mesh_set(MID_LINE + MID_E2REL, 0);
+    r0 = m11_out(60, 20);
+    trk_note_on(&trk[VOC_TRK], 57u, 100u);
+    r1 = m11_out(10, 20);
+    trk_note_off(&trk[VOC_TRK], 57u);
+    mesh_set(MID_LINE + MID_VCAMODE, 0);
+    r2 = m11_out(20, 20);
+    snprintf(t, sizeof t, "§11 LINE VCA: KEYS %.0f without a key, %.0f with one; DRONE %.0f", r0, r1, r2);
+    check(r0 < r1 * 0.01 && r1 > 300.0 && r2 > 300.0, t);
+    host_feed = 0;
+    mesh_set(MID_LINE + MID_VCAMODE, 2), mesh_set(MID_LINE + MID_V1LVL, 100), mesh_set(MID_LINE + MID_V1WAVE, 1);
+    trk_note_on(&trk[VOC_TRK], 57u, 100u);
+    mesh_set(MID_LINE + MID_PATH, 2);
+    r0 = m11_out(20, 20);
+    mesh_set(MID_LINE + MID_PATH, 1);
+    r3 = m11_out(20, 20);
+    trk_note_off(&trk[VOC_TRK], 57u);
+    snprintf(t, sizeof t, "§11 LINE MIX: its VCOs with a key and no input %.0f; FILTER %.0f", r0, r3);
+    check(r0 > 300.0 && r3 < r0 * 0.01, t);
+    mesh_set(MID_LINE + MID_VCAMODE, 0), mesh_set(MID_LINE + MID_V1LVL, 0), mesh_set(MID_LINE + MID_PATH, 0);
+    voc_inl = l, voc_inr = r, stem_feed = sf, stem_layout = sl, mesh_pcust = 0;
 }
 static void slot_test(void)
 {
@@ -1466,7 +1595,7 @@ static void slot_test(void)
                 mp = msd.pk > mp ? msd.pk : mp;
             }
             r1 = sl_rms(20);
-            mesh_v[MID_LMS] = 0;
+            mesh_v[MID_LMS] = 0, mesh_v[MID_MSHARM] = 0;   /* (and MS > HARM down: it renders it too) */
             idle(10);
             snprintf(t, sizeof t, "item 9: VOC on an external carrier, MS LEVEL up: the MS voice heard beside it (meter %d, rms %.1f vs %.1f)",
                      mp, r1, r0);
@@ -2103,6 +2232,7 @@ int main(int argc, char **argv)
         k8_test();                                       /* (K8: never the lane) */
         thr_test();                                      /* (VOC THRESHOLD: 1 dB) */
         rt_test();                                       /* (the routes as IDs) */
+        m11_test();                                      /* (§11: MS > HARM, IN > MS, the pairs, the LINE voice) */
         mesh_v[MID_VOCON] = mesh_v[MID_HARMON] = 0;
         mz_units_apply();
         idle(20);

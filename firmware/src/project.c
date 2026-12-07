@@ -946,8 +946,9 @@ static int smkset_take(const uint8_t *b, uint32_t n)
         bend_dn = (uint8_t)bend_dn_of_byte(s.bdn, bend_up);
         lim_classic = (uint8_t)(s.lim & 1u);
         knob_layout = (uint8_t)(s.klay & 1u);
-        usb_layout = (uint8_t)(s.ulay < UL_N && (!SMK_MESH_BUILD || s.ulay == UL_SYNTHS) ? s.ulay : UL_STEREO);   /* (Mesh: no
-                                                                                 * drum layouts) */   /* (main.c: before usb_start) */
+        usb_layout = (uint8_t)(s.ulay < UL_N ? s.ulay : UL_STEREO);   /* (main.c: before usb_start; Mesh: its own four, item
+                                                     * 11 - until 2026-12-07 a pre-item-11 check kept only WET/DRY/SYN,
+                                                     * the others came back as STEREO at boot) */
         stem_fx = (uint8_t)(s.sfx < SFX_N ? s.sfx : SFX_SLICER);
         stem_rate = (uint8_t)(s.srate & 3u);
         stem_light = (uint8_t)(s.sfilt & 1u);

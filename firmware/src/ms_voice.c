@@ -26,6 +26,11 @@ typedef struct {
 } ms_vs_t;
 static ms_vs_t ms_vs[NVOICE] __attribute__((section(".pool")));   /* (zeroed in ms_init: .pool is not cleared at boot) */
 static k35_t ms_ln[2][2] __attribute__((section(".pool")));       /* the LINE's HPF, LPF, on T1 / T2 */
+/* the LINE as a voice (§11, 2026-12-07): track 3's keys (ms_kacc gathered in voice.c's loop, ms_key last block's: any
+ * held, the newest's age and pitch) gate its EG 2 and VCA; PATH MIX plays its VCOs at the newest key's pitch */
+typedef struct { int32_t gate; uint32_t age; int32_t pitch, fine; } ms_key_t;
+static ms_key_t ms_kacc __attribute__((section(".pool"))), ms_key __attribute__((section(".pool")));
+static struct { int32_t e2, a; uint32_t st, age, ph[2]; int32_t nz; } ms_lv[2] __attribute__((section(".pool")));
 static uint32_t ms_mgph[3] __attribute__((section(".pool")));     /* the MG's phase: the CARRIER's, the LINE's on T1 / T2 */
 static int32_t ms_mgv;                      /* the CARRIER's MG this block (ms_block) */
 static uint8_t ms_ok;                       /* (ms_init has run: the states are clean) */
@@ -37,6 +42,9 @@ static void ms_init(void)
 {
     memset(ms_vs, 0, sizeof ms_vs);
     memset(ms_ln, 0, sizeof ms_ln);
+    memset(mesh_mh, 0, sizeof mesh_mh);                 /* (MS > HARM's hand-off) */
+    memset(&ms_kacc, 0, sizeof ms_kacc), memset(&ms_key, 0, sizeof ms_key), memset(ms_lv, 0, sizeof ms_lv);
+    ms_lv[0].nz = 0x1234567, ms_lv[1].nz = 0x7654321;
     ms_mgph[0] = ms_mgph[1] = ms_mgph[2] = 0;
     for (uint32_t i = 0; i < NVOICE; i++)
         ms_vs[i].nz = (int32_t)(0x2545F491u + i * 0x9E3779B9u);
@@ -100,8 +108,21 @@ static int ms_line_proc(uint32_t k)                 /* (fx.c item 11: track k is
     return k < 2u && ms_ok && (path == 1u || path == 2u) && VOC_TRK_IN(k);
 }
 static int32_t ms_drylv(void) { return mesh_v[MID_LMS]; }   /* bank A's MS: the dry MS voice (fx.c, track 3's mix) */
+static int32_t ms_harmlv(void) { return mesh_v[MID_MSHARM]; }   /* MS > HARM (§11): the MS voice into the harmoniser */
+static int mesh_unit_on(uint32_t u) { return mesh_v[u ? MID_HARMON : MID_VOCON] != 0; }   /* (fx.c AUTO: 0 VOC, 1 HARM) */
+static void ms_keys(const voice_t *v, int32_t pitch16, int32_t fine)   /* (voice.c, track 3's voices: the LINE's keys) */
+{
+    if (!v->gate)
+        return;
+    if (!ms_kacc.gate || v->age >= ms_kacc.age)
+        ms_kacc.age = v->age, ms_kacc.pitch = pitch16, ms_kacc.fine = fine;
+    ms_kacc.gate = 1;
+}
 static void ms_block(void)
 {
+    ms_key = ms_kacc;                                   /* (last block's keys: the LINE's, either core; let go, the
+                                                         * last note's pitch kept) */
+    ms_kacc.gate = 0;
     ms_pins();
     ms_led[0] = ms_led_acc[0], ms_led[1] = ms_led_acc[1];   /* (the pads' LEDs: last block's, whole) */
     memset(ms_led_acc, 0, sizeof ms_led_acc);
@@ -154,6 +175,11 @@ static void mesh_chain(uint32_t n)
     }
     mesh_ch = (uint8_t)ch;
     mesh_cw ^= 1u;
+    if (mh_glv || ms_harmlv()) {                        /* (MS > HARM: the last block's copy, before CHAIN measures) */
+        const int16_t *ph = mesh_mh[mesh_cw ^ 1u];
+        for (i = 0; i < n && i < VOC_MAXN; i++)
+            uin_dst[UD_HARM][i] = (int16_t)clamp(uin_dst[UD_HARM][i] + ph[i], -32768, 32767);
+    }
     if (ch != MCH_OFF) {
         const int16_t *pv = mesh_cb[mesh_cw ^ 1u];      /* (the last block's, written while it mixed) */
         int16_t *d = uin_dst[ch == MCH_VH ? UD_HARM : UD_T3];
@@ -174,6 +200,7 @@ static void mesh_chain(uint32_t n)
         }
     }
     memset(mesh_cb[mesh_cw], 0, sizeof mesh_cb[0]);    /* (no tap this block, the head silent: silence next) */
+    memset(mesh_mh[mesh_cw], 0, sizeof mesh_mh[0]);
 }
 
 /* the global SWEEP's part of a section's (§6a): never on the CARRIER while it is the vocoder's carrier */
@@ -220,10 +247,21 @@ static void ms_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vm
     int32_t w1 = ms_p(0, MID_V1WAVE) & 3, w2 = ms_p(0, MID_V2WAVE) & 3, g1, g2, gn, cg, p1, p2, fm, hpc, lpc, velsc;
     uint32_t pw = (uint32_t)(0x0CCCCCCCu + (uint32_t)clamp(ms_p(0, MID_V1PW), 0, 127) * 0x01CCCCCCu);   /* 5 .. 95 % */
     uint32_t inc1[3], inc2[3], c, i, hpon;
+    int32_t gx = 0;                         /* IN > MS (§11): an input in the mixer beside the VCOs, at EXT LVL */
+    const int16_t *xin = 0;
     k35c_t ch, cl;
     int32_t e1a = (int32_t)ENV_LIN[clamp(ms_p(0, MID_E1ATK), 0, 127)], e1r = (int32_t)ENV_LIN[clamp(ms_p(0, MID_E1REL), 0, 127)];
     if (!ms_ok)
         return;
+#if SMK_UAC_IN_PROBE
+    if (VOC_AUDIO_ON && (VOC_ROUTE(voc_inl) == VR_MSX || VOC_ROUTE(voc_inr) == VR_MSX) && n <= VOC_MAXN) {
+        uint32_t k, nv = 0;
+        for (k = 0; k < NVOICE; k++)
+            nv += t->v[k].active != 0;
+        xin = uin_dst[UD_MSX];              /* (each voice its VCA on it: the sum over the voices sounding, one input) */
+        gx = ms_p(0, MID_EXTLVL) * 1804 / (int32_t)(nv ? nv : 1u);   /* (ms_line's EXT LVL: the track's scale, Q24 >> 15) */
+    }
+#endif
     VOC_OCUT(v, m);                         /* (the track's FILTER follows the newest voice, as the saws') */
     /* EG 1: DELAY, then ATTACK while held; RELEASE when let go (linear, the track's times) */
     if (s->age != v->age) {
@@ -295,6 +333,8 @@ static void ms_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vm
         x += (int32_t)(((int64_t)o1 * g1) >> 15);
         if (gn)
             x += (int32_t)(((int64_t)((int32_t)(noise32(&s->nz) >> 16) - 32768) * gn) >> 15);
+        if (gx)
+            x += (int32_t)(((int64_t)VOC_VS(xin[i]) * gx) >> 14);   /* (twice ms_line's: the voice's filter out is >> 8) */
         if (hpon)                           /* MS-20: HPF -> LPF; MS-10: LPF */
             x = k35_m24(k35_tick(&s->hp, &ch, x, 1), MS_K24_58);
         y = k35_tick(&s->lp, &cl, x, 0) >> 8;   /* 0.5 V at the gain stage: full scale */
@@ -305,41 +345,108 @@ static void ms_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vm
     }
 }
 
-/* the LINE: an input on T1 / T2 (voc_tin_block's, on the track's scale) through its HPF -> LPF (PATH FILTER or MIX;
- * SYNTH and FOLLOW: dry until they are built). EXT LVL the level into the filter (the diodes), LEVEL after it. */
+/* the LINE's EG 2 a block (Q24): KEYS while a key is held (legato: no restart), TRIG restarted by every new note (from
+ * where it is: no click), DRONE runs from the keys too (the filters' EG) with the VCA open */
+static int32_t ms_line_eg(uint32_t k, uint32_t vca)
+{
+    uint32_t b = MID_LINE;
+    int32_t e = ms_lv[k].e2, sus = clamp(ms_p(b, MID_E2SUS), 0, 127) * ((1 << 24) / 127);
+    if (!ms_key.gate)
+        ms_lv[k].st = 0;
+    else if (!ms_lv[k].st || (vca == 1u && ms_key.age != ms_lv[k].age))
+        ms_lv[k].st = 1;
+    ms_lv[k].age = ms_key.age;
+    switch (ms_lv[k].st) {
+    case 1:
+        e += (int32_t)ENV_LIN[clamp(ms_p(b, MID_E2ATK), 0, 127)];
+        if (e >= 1 << 24)
+            e = 1 << 24, ms_lv[k].st = 2;
+        break;
+    case 2:
+        e = e - (int32_t)ENV_LIN[clamp(ms_p(b, MID_E2DEC), 0, 127)];
+        e = e < sus ? sus : e;
+        break;
+    default:
+        e -= (int32_t)ENV_LIN[clamp(ms_p(b, MID_E2REL), 0, 127)];
+        e = e < 0 ? 0 : e;
+        break;
+    }
+    return ms_lv[k].e2 = e;
+}
+/* the LINE: an input on T1 / T2 (voc_tin_block's, on the track's scale) through its HPF -> LPF (PATH FILTER, or MIX:
+ * with its VCOs and NOISE, at the newest key's pitch; SYNTH and FOLLOW: dry until they are built). EXT LVL the level
+ * into the filter (the diodes), LEVEL after it; the VCA (KEYS / TRIG / DRONE) and EG 2 on the filters from track 3's
+ * keys */
 static void ms_line(uint32_t k, int32_t *out, uint32_t n)
 {
-    uint32_t b = MID_LINE, i, path = (uint32_t)ms_p(b, MID_PATH) & 3u;
-    int32_t mg, sweep, type, gi, go, hpc, lpc;
+    uint32_t b = MID_LINE, i, path = (uint32_t)ms_p(b, MID_PATH) & 3u, vca = (uint32_t)ms_p(b, MID_VCAMODE) % 3u;
+    uint32_t inc1 = 0, inc2 = 0, pw = 0, q1, q2;
+    int32_t mg, sweep, type, gi, go, hpc, lpc, eg, a0, a1, g1 = 0, g2 = 0, gn = 0, w1, w2;
     k35c_t ch, cl;
     k35_t *hp = &ms_ln[k & 1u][0], *lp = &ms_ln[k & 1u][1];
     if ((path != 1u && path != 2u) || !ms_ok)
         return;
-    mg = ms_mg(b, 1u + (k & 1u));
+    k &= 1u;
+    mg = ms_mg(b, 1u + k);
     sweep = clamp(ms_p(b, MID_SWEEP) + ms_gsweep(b), -64, 63);
     type = ms_p(b, MID_TYPE) & 1;
     gi = ms_p(b, MID_EXTLVL) * 1804;        /* the track's full scale (~48000) at 20 mV: Q24 a sample, >> 15 */
     go = ms_p(b, MID_LEVEL) * 131;          /* LEVEL 100, EXT LVL 100: the filter's small-signal level the input's */
-    hpc = ms_cut(ms_p(b, MID_HPCUT), mg, ms_p(b, MID_HPMG), 0, 0) + (sweep > 0 ? sweep * 520 : 0);
-    lpc = ms_cut(ms_p(b, MID_LPCUT), mg, ms_p(b, MID_LPMG), 0, 0) + (sweep < 0 ? sweep * 520 : 0);
+    eg = ms_line_eg(k, vca) >> 9;           /* (Q15) */
+    a0 = ms_lv[k].a, a1 = vca == 0u ? 32767 : eg;   /* (the VCA, glided across the block) */
+    ms_lv[k].a = a1;
+    hpc = ms_cut(ms_p(b, MID_HPCUT), mg, ms_p(b, MID_HPMG), eg, ms_p(b, MID_HPEG)) + (sweep > 0 ? sweep * 520 : 0);
+    lpc = ms_cut(ms_p(b, MID_LPCUT), mg, ms_p(b, MID_LPMG), eg, ms_p(b, MID_LPEG)) + (sweep < 0 ? sweep * 520 : 0);
+    w1 = ms_p(b, MID_V1WAVE) & 3, w2 = ms_p(b, MID_V2WAVE) & 3;
+    if (path == 2u) {                       /* MIX: one copy of each VCO (half the CARRIER's drive: the LINE's
+                                             * filter out is >> 7, the voice's >> 8) */
+        int32_t p = ms_key.pitch ? ms_key.pitch : 60 * 16;
+        inc1 = pitch_inc((uint32_t)clamp(p + (ms_p(b, MID_V1SCALE) - 2) * 192, 0, 2047));
+        inc2 = pitch_inc((uint32_t)clamp(p + (ms_p(b, MID_V2SCALE) - 1) * 192 + ms_p(b, MID_V2PITCH) * 3, 0, 2047));
+        inc1 += (uint32_t)((int32_t)(inc1 >> 12) * ms_key.fine), inc2 += (uint32_t)((int32_t)(inc2 >> 12) * ms_key.fine);
+        pw = (uint32_t)(0x0CCCCCCCu + (uint32_t)clamp(ms_p(b, MID_V1PW), 0, 127) * 0x01CCCCCCu);
+        g1 = (int32_t)(((int64_t)ms_drive * ms_p(b, MID_V1LVL)) >> 8);   /* (Q24 a Q15 sample, >> 15) */
+        g2 = type ? 0 : (int32_t)(((int64_t)ms_drive * ms_p(b, MID_V2LVL)) >> 8);
+        gn = type ? 0 : (int32_t)(((int64_t)ms_drive * ms_p(b, MID_NOISE)) >> 8);
+    }
+    q1 = ms_lv[k].ph[0], q2 = ms_lv[k].ph[1];
     k35_set(&ch, hpc, ms_p(b, MID_HPPEAK) * 258);
     k35_set(&cl, lpc, ms_p(b, MID_LPPEAK) * 258);
-    {                                       /* (the pads' LEDs: the LINE's MG, cutoffs; GATE: an input there) */
+    {                                       /* (the pads' LEDs: the LINE's MG, cutoffs, EG 2; GATE: an input
+                                             * there, or the VCA open on a key) */
         ms_led_t *L = &ms_led_acc[1];
         int32_t pk = 0;
         for (i = 0; i < n; i += 4u)
             pk = out[i] > pk ? out[i] : -out[i] > pk ? -out[i] : pk;
-        L->on = 1, L->gate |= (uint8_t)(pk > 1500);
-        L->mg = (int16_t)clamp(mg, -32767, 32767), L->mgph = ms_mgph[1u + (k & 1u)];
+        L->on = 1, L->gate |= (uint8_t)((pk > 1500 && a1 > 1000) || (vca && ms_key.gate));
+        L->mg = (int16_t)clamp(mg, -32767, 32767), L->mgph = ms_mgph[1u + k];
         L->hp = (int16_t)clamp(hpc, 0, 32767), L->lp = (int16_t)clamp(lpc, 0, 32767);
+        if (eg > L->e2)
+            L->e2 = (int16_t)eg;
     }
     for (i = 0; i < n; i++) {
-        int32_t x = (int32_t)(((int64_t)out[i] * gi) >> 15), y;
+        int32_t x = (int32_t)(((int64_t)out[i] * gi) >> 15), y, a = a0 + (((a1 - a0) * (int32_t)i) >> CTL_LOG2);
+        if (path == 2u) {
+            int32_t o1 = w1 == 0 ? osc_tri(q1) : w1 == 1 ? osc_saw(q1, inc1) : w1 == 2 ? osc_pulse(q1, inc1, pw) :
+                         (int32_t)(noise32(&ms_lv[k].nz) >> 17) - 16384, o2;
+            x += (int32_t)(((int64_t)o1 * g1) >> 15);
+            if (g2) {
+                o2 = w2 == 0 ? osc_saw(q2, inc2) : w2 == 2 ? osc_pulse(q2, inc2, 0x1C000000u) : osc_pulse(q2, inc2, 0x80000000u);
+                if (w2 == 3)
+                    o2 = (o1 * o2) >> 15;
+                x += (int32_t)(((int64_t)o2 * g2) >> 15);
+            }
+            if (gn)
+                x += (int32_t)(((int64_t)((int32_t)(noise32(&ms_lv[k].nz) >> 16) - 32768) * gn) >> 15);
+            q1 += inc1, q2 += inc2;
+        }
         if (!type)
             x = k35_m24(k35_tick(hp, &ch, x, 1), MS_K24_58);
         y = k35_tick(lp, &cl, x, 0) >> 7;
-        out[i] = (int32_t)(((int64_t)y * go) >> 15);
+        y = (int32_t)(((int64_t)y * go) >> 15);
+        out[i] = a == 32767 ? y : (int32_t)(((int64_t)y * a) >> 15);
     }
+    ms_lv[k].ph[0] = q1, ms_lv[k].ph[1] = q2;
 }
 
 #include "mesh_slots.h"                                 /* the filter slots (ROADMAP item 8) */

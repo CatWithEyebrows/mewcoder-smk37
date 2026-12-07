@@ -74,7 +74,7 @@ static const mesh_tpl_t MESH_TPL[] = {
     {"INIT MS-20", 6, {MID_V2LVL, MID_HPCUT, MID_LPCUT, MID_LPPEAK, MID_LPEG, MID_E2SUS}, {90, 10, 70, 50, 50, 100}},
     {"INIT MS-10", 5, {MID_TYPE, MID_LPCUT, MID_LPPEAK, MID_LPEG, MID_E2SUS}, {1, 60, 70, 60, 90}},
     {"VSM201 SAW", 6, {MID_V1WAVE, MID_V1SCALE, MID_LPCUT, MID_LPPEAK, MID_E2SUS, MID_UNISON}, {1, 2, 127, 0, 127, 2}},
-    {"LINE FILTR", 5, {MID_PATH, MID_VCAMODE, MID_EXTLVL, MID_LPCUT, MID_LPPEAK}, {1, 2, 100, 80, 60}},
+    {"LINE FILTR", 5, {MID_PATH, MID_VCAMODE, MID_EXTLVL, MID_LPCUT, MID_LPPEAK}, {1, 0, 100, 80, 60}},
     {"LINE FOLLW", 3, {MID_PATH, MID_VCAMODE, MID_ESPTHR}, {3, 1, 40}},
 };
 #define MESH_NTPL (sizeof MESH_TPL / sizeof MESH_TPL[0])
@@ -113,6 +113,10 @@ static void mset_fill(void)
     mset.wcal = wcal;
     memcpy(mset.perf, mesh_perf, sizeof mset.perf);
     memcpy(mset.msperf, mz_perf_ms, sizeof mset.msperf);
+    mset.rsv[0] = (uint8_t)(0xA0u | (mesh_pcust & 1u));   /* (§11.6: AUTO / CUSTOM, CUSTOM's pairs; 0xA_ marks them, an
+                                                         * older record's 0s read as AUTO, the default pairs) */
+    mset.rsv[1] = (uint8_t)((mesh_pair[0] % PS_N) | (mesh_pair[1] % PS_N) << 4);
+    mset.rsv[2] = (uint8_t)(mesh_pair[2] % PS_N);
     mset.sum = mst_sum(&mset, sizeof mset);
 }
 static void mset_apply(void)
@@ -131,6 +135,11 @@ static void mset_apply(void)
         wcal = mset.wcal;
     memcpy(mesh_perf, mset.perf, sizeof mesh_perf);
     memcpy(mz_perf_ms, mset.msperf, sizeof mz_perf_ms);
+    if ((mset.rsv[0] & 0xF0u) == 0xA0u) {
+        mesh_pcust = (uint8_t)(mset.rsv[0] & 1u);
+        mesh_pair[0] = (uint8_t)((mset.rsv[1] & 15u) % PS_N), mesh_pair[1] = (uint8_t)((mset.rsv[1] >> 4) % PS_N);
+        mesh_pair[2] = (uint8_t)((mset.rsv[2] & 15u) % PS_N);
+    }
 }
 static void mset_save(void)
 {
