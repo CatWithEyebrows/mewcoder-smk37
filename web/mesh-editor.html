@@ -308,8 +308,8 @@ function ports() {
     for (const p of list) { const o = el("option", null, p.name); o.value = p.id; sel.append(o); if (!pick && pref.test(p.name)) pick = p.id; }
     if (pick) sel.value = pick;
   };
-  fill($("pin"), [...midi.inputs.values()], /MIDIIN2|\b2 \(|port 2/i);
-  fill($("pout"), [...midi.outputs.values()], /MIDIOUT2|\b2 \(|port 2/i);
+  fill($("pin"), [...midi.inputs.values()], /MIDIIN2|\b2 \(|port 2|\s2$/i);
+  fill($("pout"), [...midi.outputs.values()], /MIDIOUT2|\b2 \(|port 2|\s2$/i);
 }
 // a re-plug (USB LAYOUT, a cable): the ports go and come back, on Windows under new ids, so they are found again by
 // name; the session's queue is dropped at once (nothing waits on a port that has gone), and on the way back the
