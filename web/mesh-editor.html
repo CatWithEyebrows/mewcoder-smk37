@@ -816,6 +816,17 @@ function renderMs(m, p) {                                 // MS: CARRIER / LINE,
   MS_PAGES.forEach((nm, pg) => {                         // (CARRIER's PATH / ESP: the LINE's settings, not the CARRIER's: only
     const s = ids.filter(i => desc.get(i).page === pg && (tab || pg !== 6 || desc.get(i).live));   // EXT LVL, IN > MS's level)
     if (s.length) m.append(grid(s, 0, !tab && pg === 6 ? "EXT IN (IN > MS)" : nm));
+    if (!tab && pg === 6) {                               // (the input into the voice: the routes themselves, here too)
+      segLines = [];
+      const i1 = find("INPUT", "IN 1"), i2 = find("INPUT", "IN 2"), sec = el("div", "sec"), box = el("div", "routes");
+      const note = id => v => (desc.get(id).names[v - desc.get(id).min] === "MS" ? "into this voice: mixed with the VCOs at EXT LVL, through its VCA, filters and EGs (hold a key)" : "not into the voice (pick MS)");
+      if (i1 >= 0) box.append(segLine(i1, "IN 1", "var(--line)", note(i1)));
+      if (i2 >= 0) box.append(segLine(i2, "IN 2", "var(--line)", note(i2)));
+      if (box.children.length) {
+        sec.append(box, el("p", "note", "An input on MS plays inside the CARRIER voice. Turn VCO1 / VCO2 / NOISE down to hear the input alone through the voice. The same routes as HOME > ROUTING and the unit's MENU > INPUT."));
+        m.append(sec);
+      }
+    }
   });
 }
 function renderArp(m, p) {                                // ARP: SEQ MS / SEQ HARM, 4 a page as the device's
