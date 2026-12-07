@@ -446,6 +446,12 @@ static const uint8_t STR1[] = {42, 3, 'H', 0, 0xFC, 0, 'g', 0, 'e', 0, 'l', 0, '
 #ifdef FELUCCA_LOADER
 static const uint8_t STR2[] = {30, 3, 'F', 0, 'e', 0, 'l', 0, 'u', 0, 'c', 0, 'c', 0, 'a', 0, ' ', 0, 'U', 0, 'p', 0,
                                'd', 0, 'a', 0, 't', 0, 'e', 0};
+#elif SMK_MESH_BUILD
+/* Mewcoder Mesh's own name (the owner, 2026-12-07): its ports were "Felucca" / "MIDIIN2 (Felucca)", the FM-1's name,
+ * so Live and the editor could not tell the units apart; now "Mewcoder Mesh" / "MIDIIN2 (Mewcoder Mesh)" (sn_string's
+ * "SMK37M-" makes it a new device on Windows, which keeps a device's first name) */
+static const uint8_t STR2[] = {28, 3, 'M', 0, 'e', 0, 'w', 0, 'c', 0, 'o', 0, 'd', 0, 'e', 0, 'r', 0, ' ', 0, 'M', 0,
+                               'e', 0, 's', 0, 'h', 0};
 #else
 static const uint8_t STR2[] = {16, 3, 'F', 0, 'e', 0, 'l', 0, 'u', 0, 'c', 0, 'c', 0, 'a', 0};
 #endif
@@ -514,7 +520,7 @@ static int usb_rate_now(void) { return 0; }
 #define SMK_SN UAC6
 #if SMK_SN
 static uint8_t smk_uid[16];                     /* the flash's unique ID (project.c persist_boot) */
-static uint8_t dev_sn[18], sn_str[2u + 2u * 21u];
+static uint8_t dev_sn[18], sn_str[2u + 2u * 22u];
 static void sn_desc(const uint8_t **d)
 {
     memcpy(dev_sn, *d, 18);
@@ -524,9 +530,13 @@ static void sn_desc(const uint8_t **d)
 static int sn_string(const uint8_t **d, uint16_t *l)
 {
     static const char HEX[] = "0123456789ABCDEF";
-    char s[22] = "SMK37-";
+#if SMK_MESH_BUILD
+    char s[23] = "SMK37M-";                             /* (Mesh: a device of its own, STR2) */
+#else
+    char s[23] = "SMK37-";
+#endif
     uint8_t f[6] = {0};
-    uint32_t i, n = 6;
+    uint32_t i, n = SMK_MESH_BUILD ? 7u : 6u;
     for (i = 0; i < 16u; i++)
         f[i % 6u] ^= smk_uid[i];
     for (i = 0; i < 6u; i++)
